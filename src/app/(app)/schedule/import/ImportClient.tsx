@@ -49,6 +49,9 @@ type DuplicateImport = {
   message?: string;
 };
 
+type ImportErrorKind = "validation" | "preview" | "duplicate" | "commit";
+type ImportOperation = "preview" | "commit" | null;
+
 type ImportHistoryEntry = {
   id: number;
   filename: string;
@@ -118,6 +121,32 @@ const SLOT_ACTION_LABELS: Record<string, string> = {
   error: "Error",
 };
 
+const ERROR_COPY: Record<
+  ImportErrorKind,
+  { title: string; hint: string; icon: typeof AlertCircle }
+> = {
+  validation: {
+    title: "Validation needs attention",
+    hint: "Nothing was previewed or saved. Correct the highlighted requirement, then try again.",
+    icon: AlertCircle,
+  },
+  preview: {
+    title: "Preview failed",
+    hint: "The workbook was not saved. Review the details, correct the cause, then generate a new preview.",
+    icon: AlertCircle,
+  },
+  duplicate: {
+    title: "Duplicate import detected",
+    hint: "Nothing was saved. Review the import history, then use “Import anyway” only if this repeat is intentional.",
+    icon: AlertTriangle,
+  },
+  commit: {
+    title: "Import failed",
+    hint: "Review the server message and try again after correcting the cause.",
+    icon: AlertCircle,
+  },
+};
+
 export function ImportClient({
   defaultSchoolYear,
   defaultSemester,
@@ -146,7 +175,9 @@ export function ImportClient({
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [result, setResult] = useState<CommitResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [errorKind, setErrorKind] = useState<ImportErrorKind | null>(null);
+  const [operation, setOperation] = useState<ImportOperation>(null);
+  const loading = operation !== null;
   const [duplicateImport, setDuplicateImport] = useState<DuplicateImport | null>(null);
   const [termWarning, setTermWarning] = useState<string | null>(null);
   const [previewPeriod, setPreviewPeriod] = useState<PeriodOption | null>(null);
@@ -166,12 +197,28 @@ export function ImportClient({
     setPlan(null);
     setResult(null);
     setError(null);
+    setErrorKind(null);
     setFileError(null);
     setDuplicateImport(null);
     setTermWarning(null);
     setPreviewPeriod(null);
     setPreviewRange(null);
     setFacultyAssignments({});
+  }
+
+  function showError(message: string, kind: ImportErrorKind) {
+    setError(message);
+    setErrorKind(kind);
+  }
+
+  function startAnotherImport() {
+    toast.dismiss("schedule-import-success");
+    toast.dismiss("schedule-import-error");
+    setFile(null);
+    setReprocessOnly(false);
+    resetPreview();
+    clearFileInput();
+    dropzoneRef.current?.focus();
   }
 
   function clearFileInput() {
@@ -281,17 +328,19 @@ export function ImportClient({
   }
 
   async function preview() {
-    if (!file) return;
+    if (!file || loading) return;
     if (!schoolYear.trim()) {
-      setError("Enter the target academic year (for example 2027-2028).");
+      showError("Enter the target academic year (for example 2027-2028).", "validation");
       return;
     }
     const rangeProblem = rangeError();
     if (rangeProblem) {
-      setError(rangeProblem);
+      showError(rangeProblem, "validation");
       return;
     }
-    setLoading(true);
+    toast.dismiss("schedule-import-success");
+    toast.dismiss("schedule-import-error");
+    setOperation("preview");
     resetPreview();
     setScopeCollege("CET");
     setScopeProgram("");
@@ -309,19 +358,21 @@ export function ImportClient({
       setPreviewPeriod(data.period ?? null);
       setPreviewRange(data.range ?? null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Preview failed.");
+      const message = e instanceof Error ? e.message : "Preview failed.";
+      showError(message, "preview");
+      toast.error(message, { id: "schedule-preview-error" });
     } finally {
-      setLoading(false);
+      setOperation(null);
     }
   }
 
   async function commit(forceDuplicate = false) {
-    if (!file) return;
+    if (!file || loading) return;
     const termLabel = `${schoolYear.trim()} ${semester}`;
     const scopeLabel = scopeProgram || scopeCollege || "all colleges";
     const rangeProblem = rangeError();
     if (rangeProblem) {
-      setError(rangeProblem);
+      showError(rangeProblem, "validation");
       return;
     }
     const rangeLabel =
@@ -348,10 +399,11 @@ export function ImportClient({
         ).length
       : 0;
     if (unresolved > 0) {
-      setError(
+      showError(
         `Resolve ${unresolved} ambiguous instructor name${
           unresolved === 1 ? "" : "s"
         } before importing. Use the "Choose the correct faculty member" selector in the Instructor review section. Nothing was saved.`,
+        "validation",
       );
       return;
     }
@@ -365,8 +417,12 @@ export function ImportClient({
       }))
     )
       return;
-    setLoading(true);
+    toast.dismiss("schedule-preview-error");
+    toast.dismiss("schedule-import-success");
+    toast.dismiss("schedule-import-error");
+    setOperation("commit");
     setError(null);
+    setErrorKind(null);
     try {
       const res = await fetch("/api/schedule/commit", {
         method: "POST",
@@ -380,9 +436,13 @@ export function ImportClient({
       const data = await res.json();
       if (res.status === 409 && data.requiresConfirmation) {
         setDuplicateImport(data.duplicateImport ?? null);
-        setError(
+        showError(
           `${data.error} Nothing was saved. Review the import history, then use “Import anyway” only if this repeat is intentional.`,
+          "duplicate",
         );
+        toast.error("Duplicate import detected. Nothing was saved.", {
+          id: "schedule-import-error",
+        });
         return;
       }
       if (!res.ok) throw new Error(data.error || "Import failed.");
@@ -390,10 +450,17 @@ export function ImportClient({
       setTermWarning(data.termWarning ?? null);
       setPlan(null);
       setDuplicateImport(null);
+      const written = data.result.created + data.result.updated;
+      toast.success(
+        `${reprocessOnly ? "Reprocess" : "Import"} complete — ${written} schedule ${written === 1 ? "entry" : "entries"} written.`,
+        { id: "schedule-import-success" },
+      );
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Import failed.");
+      const message = e instanceof Error ? e.message : "Import failed.";
+      showError(message, "commit");
+      toast.error(message, { id: "schedule-import-error" });
     } finally {
-      setLoading(false);
+      setOperation(null);
     }
   }
 
@@ -420,10 +487,68 @@ export function ImportClient({
     ) ??
     null;
 
+  const errorCopy = errorKind ? ERROR_COPY[errorKind] : null;
+  const ErrorIcon = errorCopy?.icon ?? null;
+  const stages = [
+    { label: "Upload workbook", state: file ? "complete" : "current" },
+    {
+      label: "Review preview",
+      state: plan || result ? "complete" : file ? "current" : "pending",
+    },
+    {
+      label: "Import",
+      state: result ? "complete" : plan ? "current" : "pending",
+    },
+  ] as const;
+
   return (
     <div className="space-y-6">
       {dialog}
       <div className="card space-y-4">
+        <ol
+          aria-label="Import progress"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line pb-3 text-[11px] font-semibold"
+        >
+          {stages.map((stage, index) => (
+            <li key={stage.label} className="flex items-center gap-1.5">
+              <span
+                aria-current={stage.state === "current" ? "step" : undefined}
+                className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${
+                  stage.state === "complete"
+                    ? "bg-navy text-white"
+                    : stage.state === "current"
+                      ? "border border-navy bg-white text-navy"
+                      : "border border-line bg-slate-50 text-muted"
+                }`}
+              >
+                {stage.state === "complete" ? (
+                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                ) : (
+                  index + 1
+                )}
+                <span className="visually-hidden">
+                  {stage.state === "complete"
+                    ? "completed"
+                    : stage.state === "current"
+                      ? "current step"
+                      : "not started"}
+                </span>
+              </span>
+              <span
+                className={
+                  stage.state === "pending" ? "text-muted" : "text-navy"
+                }
+              >
+                {stage.label}
+              </span>
+              {index < stages.length - 1 ? (
+                <span aria-hidden="true" className="mx-0.5 text-line">
+                  /
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ol>
         <div className="flex items-start gap-2 rounded-md border border-line bg-slate-50 px-3 py-2">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-navy-2" aria-hidden="true" />
           <div>
@@ -457,7 +582,8 @@ export function ImportClient({
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            className={`flex min-h-32 w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)] ${
+            disabled={loading}
+            className={`flex min-h-32 w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)] disabled:cursor-not-allowed disabled:opacity-60 ${
               isDragging
                 ? "border-navy-2 bg-slate-100"
                 : "border-line bg-slate-50 hover:border-navy-2 hover:bg-slate-100"
@@ -486,7 +612,12 @@ export function ImportClient({
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <button type="button" className="btn btn-sm" onClick={openFilePicker}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={openFilePicker}
+                  disabled={loading}
+                >
                   Replace file
                 </button>
                 <IconButton
@@ -495,6 +626,7 @@ export function ImportClient({
                   tooltip="Remove selected file"
                   variant="ghost"
                   onClick={removeFile}
+                  disabled={loading}
                 />
               </div>
             </div>
@@ -557,9 +689,13 @@ export function ImportClient({
             className="btn btn-primary"
             onClick={preview}
             disabled={!file || loading}
-            aria-busy={loading}
+            aria-busy={operation === "preview"}
           >
-            {loading ? (plan ? "Importing…" : "Generating preview…") : "Preview import"}
+            {operation === "preview"
+              ? "Generating preview…"
+              : plan
+                ? "Regenerate preview"
+                : "Preview import"}
           </button>
         </div>
 
@@ -702,21 +838,25 @@ export function ImportClient({
             Existing attendance and other periods are not affected. Re-importing is only for a
             deliberate refresh of the same schedule.
           </p>
-          <button type="button" className="btn btn-sm mt-2" onClick={() => commit(true)} disabled={loading}>
-            Import anyway
+          <button
+            type="button"
+            className="btn btn-sm mt-2"
+            onClick={() => commit(true)}
+            disabled={loading}
+            aria-busy={operation === "commit"}
+          >
+            {operation === "commit" ? "Importing anyway…" : "Import anyway"}
           </button>
         </div>
       ) : null}
 
-      {error ? (
+      {error && errorCopy && ErrorIcon ? (
         <div role="alert" className="alert alert-error">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <ErrorIcon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <div>
-            <p className="font-semibold">Action needed</p>
+            <p className="font-semibold">{errorCopy.title}</p>
             <p className="mt-0.5">{error}</p>
-            <p className="mt-1 text-xs">
-              Review the message, correct the workbook or settings if needed, then try again.
-            </p>
+            <p className="mt-1 text-xs">{errorCopy.hint}</p>
           </div>
         </div>
       ) : null}
@@ -729,36 +869,105 @@ export function ImportClient({
       ) : null}
 
       {result ? (
-        <div role="status" className="alert alert-success">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <div>
-            <p className="font-semibold">
-              {reprocessOnly ? "Reprocess" : "Import"} complete into {schoolYear.trim()} {semester}
-            </p>
-            <p className="mt-0.5">
-              {result.created} added, {result.updated} updated, {result.unchanged} unchanged.{" "}
-              {result.facultyCreated} new faculty, {result.programsCreated} new program(s),{" "}
-              {result.roomsCreated} new room(s).
-              {result.skippedNew > 0
-                ? ` ${result.skippedNew} new slot(s) were skipped because reprocessing never creates new meetings.`
-                : ""}
-              {result.skippedOutOfScope > 0
-                ? ` ${result.skippedOutOfScope} slot(s) left untouched because they are outside the selected college/course.`
-                : ""}
-              {result.ambiguousUnlinked > 0
-                ? ` ${result.ambiguousUnlinked} instructor link(s) were left unlinked because the name matches more than one faculty record; resolve them and import again.`
-                : ""}
-              {result.batchId ? ` Recorded as import batch #${result.batchId}.` : ""}
-              {result.attendanceRowsCreated > 0
-                ? ` ${result.attendanceRowsCreated} blank attendance row(s) were created across ${result.attendanceDates} date(s) in the selected range; encoded attendance was left untouched.`
-                : " No attendance rows were created."}
-              {result.errors > 0 ? ` ${result.errors} row(s) were skipped.` : ""}
-            </p>
+        <section
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-green-200 bg-green-50/60 p-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-green-700" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-semibold text-green-900">
+                  {reprocessOnly ? "Reprocess complete" : "Import complete"}
+                </p>
+                <p className="mt-0.5 text-xs text-muted">
+                  {file?.name ?? "Schedule workbook"} → {schoolYear.trim()} {semester}
+                  {result.batchId ? ` · Batch #${result.batchId}` : ""}
+                </p>
+              </div>
+            </div>
+            <button type="button" className="btn btn-sm" onClick={startAnotherImport}>
+              Import another file
+            </button>
           </div>
-        </div>
+          <div className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-green-200 bg-green-200/60 sm:grid-cols-4">
+            <CompletionStat label="Entries added" value={result.created} tone="green" />
+            <CompletionStat label="Entries updated" value={result.updated} tone="blue" />
+            <CompletionStat label="Unchanged" value={result.unchanged} />
+            <CompletionStat
+              label="Invalid rows skipped"
+              value={result.errors}
+              tone={result.errors > 0 ? "amber" : undefined}
+            />
+          </div>
+          <dl className="mt-3 grid gap-1 text-xs text-muted sm:grid-cols-2">
+            <div>
+              <dt className="inline font-semibold text-navy">Schedule entries written:</dt>{" "}
+              <dd className="inline font-semibold tabular-nums text-navy">
+                {result.created + result.updated}
+              </dd>
+            </div>
+            {result.facultyCreated > 0 ? (
+              <div>
+                <dt className="inline font-semibold text-navy">New faculty records:</dt>{" "}
+                <dd className="inline tabular-nums">{result.facultyCreated}</dd>
+              </div>
+            ) : null}
+            {result.programsCreated > 0 ? (
+              <div>
+                <dt className="inline font-semibold text-navy">New programs:</dt>{" "}
+                <dd className="inline tabular-nums">{result.programsCreated}</dd>
+              </div>
+            ) : null}
+            {result.roomsCreated > 0 ? (
+              <div>
+                <dt className="inline font-semibold text-navy">New rooms:</dt>{" "}
+                <dd className="inline tabular-nums">{result.roomsCreated}</dd>
+              </div>
+            ) : null}
+            {result.attendanceRowsCreated > 0 ? (
+              <div>
+                <dt className="inline font-semibold text-navy">Blank attendance rows:</dt>{" "}
+                <dd className="inline tabular-nums">
+                  {result.attendanceRowsCreated} across {result.attendanceDates} date
+                  {result.attendanceDates === 1 ? "" : "s"}
+                </dd>
+              </div>
+            ) : (
+              <div>
+                <dt className="inline font-semibold text-navy">Attendance rows:</dt>{" "}
+                <dd className="inline">none created</dd>
+              </div>
+            )}
+            {result.skippedOutOfScope > 0 ? (
+              <div>
+                <dt className="inline font-semibold text-navy">Outside selected scope:</dt>{" "}
+                <dd className="inline tabular-nums">{result.skippedOutOfScope} slot(s) untouched</dd>
+              </div>
+            ) : null}
+            {result.skippedNew > 0 ? (
+              <div>
+                <dt className="inline font-semibold text-navy">New slots skipped:</dt>{" "}
+                <dd className="inline tabular-nums">{result.skippedNew}</dd>
+              </div>
+            ) : null}
+            {result.ambiguousUnlinked > 0 ? (
+              <div className="sm:col-span-2">
+                <dt className="inline font-semibold text-red-700">Ambiguous links left unresolved:</dt>{" "}
+                <dd className="inline tabular-nums text-red-700">
+                  {result.ambiguousUnlinked} — resolve and import again
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+          <p className="mt-2 text-[11px] text-muted">
+            Counts come from the import response. Encoded attendance is never overwritten.
+          </p>
+        </section>
       ) : null}
 
-      {loading && !plan ? (
+      {operation === "preview" ? (
         <div role="status" aria-live="polite" className="card flex flex-wrap items-center gap-4">
           <progress
             aria-label="Generating schedule preview"
@@ -769,6 +978,25 @@ export function ImportClient({
             <p className="text-sm font-semibold text-navy">Generating preview…</p>
             <p className="text-xs text-muted">
               Reading the workbook and checking its rows. No schedule is written at this stage.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {operation === "commit" ? (
+        <div role="status" aria-live="polite" className="card flex flex-wrap items-center gap-4">
+          <progress
+            aria-label={reprocessOnly ? "Reprocessing schedule" : "Importing schedule"}
+            className="h-2 w-full max-w-sm"
+            style={{ accentColor: "#142b4a" }}
+          />
+          <div>
+            <p className="text-sm font-semibold text-navy">
+              {reprocessOnly ? "Reprocessing schedules…" : "Importing schedules…"}
+            </p>
+            <p className="text-xs text-muted">
+              Writing validated rows into {schoolYear.trim()} {semester}. Keep this page open until
+              the server responds; nothing is saved twice while this request runs.
             </p>
           </div>
         </div>
@@ -791,7 +1019,7 @@ export function ImportClient({
         <PlanView
           plan={plan}
           onConfirm={commit}
-          loading={loading}
+          operation={operation}
           onDownloadErrors={downloadErrors}
           scopeCollege={scopeCollege}
           scopeProgram={scopeProgram}
@@ -872,7 +1100,7 @@ export function ImportClient({
 function PlanView({
   plan,
   onConfirm,
-  loading,
+  operation,
   onDownloadErrors,
   scopeCollege,
   scopeProgram,
@@ -885,7 +1113,7 @@ function PlanView({
 }: {
   plan: ImportPlan;
   onConfirm: () => void;
-  loading: boolean;
+  operation: ImportOperation;
   onDownloadErrors: () => void;
   scopeCollege: string;
   scopeProgram: string;
@@ -897,6 +1125,7 @@ function PlanView({
   onReprocessChange: (value: boolean) => void;
 }) {
   const s = plan.summary;
+  const loading = operation !== null;
   const collegeNames = new Map<string, string>();
   for (const m of plan.programMapping) {
     if (m.collegeCode && m.collegeName) collegeNames.set(m.collegeCode, m.collegeName);
@@ -1651,10 +1880,10 @@ function PlanView({
             onClick={onConfirm}
             disabled={loading || scopeChanges === 0 || unresolvedAmbiguous.length > 0}
             aria-describedby="import-readiness"
-            aria-busy={loading}
+            aria-busy={operation === "commit"}
           >
             <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-            {loading
+            {operation === "commit"
               ? reprocessOnly
                 ? "Reprocessing…"
                 : "Importing…"
@@ -1699,6 +1928,31 @@ function ValidationBadge({ level }: { level: RowIssueLevel }) {
       <Icon className="h-3 w-3" aria-hidden="true" />
       {config.label}
     </span>
+  );
+}
+
+function CompletionStat({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: number;
+  tone?: "green" | "blue" | "amber";
+}) {
+  const toneClass =
+    tone === "green"
+      ? "text-green-700"
+      : tone === "blue"
+        ? "text-blue-700"
+        : tone === "amber"
+          ? "text-amber-700"
+          : "text-navy";
+  return (
+    <div className="bg-white px-3 py-2">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{label}</p>
+      <p className={`mt-1 text-lg font-bold tabular-nums ${toneClass}`}>{value}</p>
+    </div>
   );
 }
 
