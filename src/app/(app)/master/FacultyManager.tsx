@@ -160,7 +160,7 @@ export function FacultyManager({
                         <ActionIconButton
                           action={deleteFaculty}
                           icon={Trash2}
-                          label="Delete"
+                          label={`Delete ${f.fullName}`}
                           tooltip={`Delete ${f.fullName}`}
                           variant="danger"
                           fields={{ id: f.id }}

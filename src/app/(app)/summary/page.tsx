@@ -30,6 +30,11 @@ import { ScrollArea } from "../ScrollArea";
 import { CollegeCourseFilter } from "../CollegeCourseFilter";
 import { PersistForm } from "../PersistForm";
 import { SummaryRangePicker } from "../SummaryRangePicker";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { SummaryExportButton } from "./SummaryExportButton";
 
 export default async function SummaryPage({
@@ -201,6 +206,7 @@ export default async function SummaryPage({
   })();
 
   const canPrint = hasPermission(user, PERMISSIONS.SUMMARY_PRINT);
+  const summaryColumnCount = canPrint ? 10 : 9;
 
   return (
     <div className="space-y-5">
@@ -426,7 +432,7 @@ export default async function SummaryPage({
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <AttendanceStatCard
-              className="sm:col-span-2"
+              className="sm:col-span-2 lg:col-span-1"
               label="Total absent"
               value={`${selectedFaculty.absentHours} hrs`}
               detail={`${selectedFaculty.absentDays} day${selectedFaculty.absentDays === 1 ? "" : "s"} classified absent`}
@@ -472,12 +478,7 @@ export default async function SummaryPage({
                 {selectedFaculty.department ?? "No department assigned"}
               </span>
             </div>
-            <div
-              role="region"
-              aria-label="Daily breakdown"
-              tabIndex={0}
-              className="scroll-region overflow-x-auto"
-            >
+            <ScrollArea label="Daily breakdown">
               <table className="data-table">
                 <caption className="visually-hidden">Daily breakdown</caption>
                 <thead>
@@ -527,7 +528,7 @@ export default async function SummaryPage({
                   ) : null}
                 </tbody>
               </table>
-            </div>
+            </ScrollArea>
           </div>
 
           {selectedFaculty.reasons.length > 0 ? (
@@ -570,9 +571,11 @@ export default async function SummaryPage({
                   <th scope="col" className="text-right">Present days</th>
                   <th scope="col" className="text-right">Absent days</th>
                   <th scope="col" className="text-right">Partial days</th>
-                  <th scope="col" className="text-right">
-                    Print
-                  </th>
+                  {canPrint ? (
+                    <th scope="col" className="text-right">
+                      Print
+                    </th>
+                  ) : null}
                 </tr>
               </thead>
               <tbody>
@@ -603,27 +606,33 @@ export default async function SummaryPage({
                     <td className="text-right">{f.presentDays}</td>
                     <td className="text-right">{f.absentDays}</td>
                     <td className="text-right">{f.partialDays}</td>
-                    <td className="text-right">
-                      {canPrint ? (
-                        <Link
-                          href={`/summary/print?${new URLSearchParams({
-                            ...Object.fromEntries(qs),
-                            faculty: String(f.facultyId),
-                            autoprint: "1",
-                          }).toString()}`}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-navy hover:bg-slate-100"
-                          title={`Print the individual summary for ${f.name}`}
-                          aria-label={`Print the individual summary for ${f.name}`}
-                        >
-                          <Printer className="h-4 w-4" aria-hidden />
-                        </Link>
-                      ) : null}
-                    </td>
+                    {canPrint ? (
+                      <td className="text-right">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Link
+                              href={`/summary/print?${new URLSearchParams({
+                                ...Object.fromEntries(qs),
+                                faculty: String(f.facultyId),
+                                autoprint: "1",
+                              }).toString()}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-navy hover:bg-slate-100"
+                              aria-label={`Print the individual summary for ${f.name}`}
+                            >
+                              <Printer className="h-4 w-4" aria-hidden />
+                            </Link>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            Print the individual summary for {f.name}
+                          </TooltipContent>
+                        </Tooltip>
+                      </td>
+                    ) : null}
                   </tr>
                 ))}
                 {shownFaculty.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="py-8 text-center">
+                    <td colSpan={summaryColumnCount} className="py-8 text-center">
                       <div className="mx-auto flex max-w-md flex-col items-center gap-1 text-muted">
                         <Inbox className="h-5 w-5" aria-hidden />
                         <span className="font-medium text-ink">No faculty to show</span>

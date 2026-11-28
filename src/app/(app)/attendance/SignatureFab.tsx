@@ -2,7 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Modal } from "../Modal";
+import { ActionModal } from "@/components/ui";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type { SignatureValues } from "@/lib/print-signature";
 
 // Floating signature editor. The button/modal are UI-only and are excluded from
@@ -58,48 +63,34 @@ export function SignatureFab({
 
   return (
     <div className="no-print print:hidden">
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="fixed bottom-20 right-4 z-40 flex h-12 w-12 items-center justify-center rounded-full border border-white/30 bg-navy/90 text-white shadow-lg shadow-navy/30 backdrop-blur-sm transition hover:bg-navy focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 sm:bottom-24 sm:right-6"
-        title="Edit Prepared by / Checked by"
-        aria-label="Edit Prepared by and Checked by"
-      >
-        <svg viewBox="0 0 20 20" className="h-5 w-5" fill="currentColor" aria-hidden>
-          <path d="M13.72 2.47a2.25 2.25 0 013.18 3.18l-8.1 8.1a2.25 2.25 0 01-1.02.57l-2.9.8a.75.75 0 01-.92-.92l.8-2.9a2.25 2.25 0 01.57-1.02l8.39-8.39.02-.02zm2.12 1.06a.75.75 0 00-1.06 0L6.39 11.92a.75.75 0 00-.19.34l-.49 1.78 1.78-.49a.75.75 0 00.34-.19l8.39-8.39a.75.75 0 000-1.06l-.38-.38z" />
-          <path d="M3.5 4.75c0-.69.56-1.25 1.25-1.25h4a.75.75 0 010 1.5h-3.75v10.75h10.75v-3.75a.75.75 0 011.5 0v4A1.25 1.25 0 0116 17.25H4.75A1.25 1.25 0 013.5 16V4.75z" />
-        </svg>
-      </button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="fixed bottom-20 right-4 z-40 flex h-12 w-12 items-center justify-center rounded-full border border-white/30 bg-navy/90 text-white shadow-lg shadow-navy/30 backdrop-blur-sm transition hover:bg-navy focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 sm:bottom-24 sm:right-6"
+            aria-label="Edit Prepared by and Checked by"
+          >
+            <svg viewBox="0 0 20 20" className="h-5 w-5" fill="currentColor" aria-hidden>
+              <path d="M13.72 2.47a2.25 2.25 0 013.18 3.18l-8.1 8.1a2.25 2.25 0 01-1.02.57l-2.9.8a.75.75 0 01-.92-.92l.8-2.9a2.25 2.25 0 01.57-1.02l8.39-8.39.02-.02zm2.12 1.06a.75.75 0 00-1.06 0L6.39 11.92a.75.75 0 00-.19.34l-.49 1.78 1.78-.49a.75.75 0 00.34-.19l8.39-8.39a.75.75 0 000-1.06l-.38-.38z" />
+              <path d="M3.5 4.75c0-.69.56-1.25 1.25-1.25h4a.75.75 0 010 1.5h-3.75v10.75h10.75v-3.75a.75.75 0 011.5 0v4A1.25 1.25 0 0116 17.25H4.75A1.25 1.25 0 013.5 16V4.75z" />
+            </svg>
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="left">Edit Prepared by / Checked by</TooltipContent>
+      </Tooltip>
 
       {open ? (
-        <Modal
+        <ActionModal
           open
           onClose={() => setOpen(false)}
-          labelledBy="signature-title"
+          title="Signatories"
+          description="Printed in the Prepared by / Checked by section. Saved for this sheet so you do not re-type them next time."
+          maxWidth="max-w-md"
           dismissible={!saving}
-          className="max-w-md"
+          closeLabel="Close signatories"
         >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 id="signature-title" className="section-title">
-                  Signatories
-                </h2>
-                <p className="mt-0.5 text-xs text-muted">
-                  Printed in the Prepared by / Checked by section. Saved for this sheet so you
-                  do not re-type them next time.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm h-8 px-2"
-                onClick={() => setOpen(false)}
-                aria-label="Close signatories"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="mt-4 grid gap-3">
+            <div className="grid gap-3">
               <label className="block">
                 <span className="label">Prepared by</span>
                 <input
@@ -142,28 +133,31 @@ export function SignatureFab({
               </label>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <button type="button" className="btn btn-primary" onClick={save} disabled={saving}>
-                {saving ? "Saving…" : "Save signatories"}
-              </button>
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+              {message ? (
+                <span
+                  className={
+                    "status-inline " +
+                    (message.ok ? "status-inline-success" : "status-inline-error")
+                  }
+                  role={message.ok ? "status" : "alert"}
+                >
+                  {message.text}
+                </span>
+              ) : null}
               <button
                 type="button"
                 className="btn"
                 onClick={() => setOpen(false)}
                 disabled={saving}
               >
-                Close
+                Cancel
               </button>
-              {message ? (
-                <span
-                  className={"text-xs " + (message.ok ? "text-green-700" : "text-red-700")}
-                  role={message.ok ? "status" : "alert"}
-                >
-                  {message.text}
-                </span>
-              ) : null}
+              <button type="button" className="btn btn-primary" onClick={save} disabled={saving}>
+                {saving ? "Saving…" : "Save signatories"}
+              </button>
             </div>
-        </Modal>
+        </ActionModal>
       ) : null}
     </div>
   );

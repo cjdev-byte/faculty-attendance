@@ -18,6 +18,7 @@ export function ActionModal({
   children,
   maxWidth = "max-w-lg",
   dismissible = true,
+  closeLabel = "Close dialog",
 }: {
   open: boolean;
   onClose: () => void;
@@ -26,6 +27,7 @@ export function ActionModal({
   children: ReactNode;
   maxWidth?: string;
   dismissible?: boolean;
+  closeLabel?: string;
 }) {
   const titleId = `modal-title-${title.toLowerCase().replace(/[^a-z0-9]/g, "-")}`;
 
@@ -48,7 +50,7 @@ export function ActionModal({
         </div>
         <IconButton
           icon={X}
-          label="Close dialog"
+          label={closeLabel}
           tooltip="Close (Esc)"
           variant="ghost"
           size="sm"

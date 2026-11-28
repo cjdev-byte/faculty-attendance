@@ -11,10 +11,12 @@ export function SummaryExportButton({
   href,
   label = "Export to Excel",
   title = "Download the attendance summary as an Excel workbook",
+  size = "sm",
 }: {
   href: string;
   label?: string;
   title?: string;
+  size?: "sm" | "md";
 }) {
   const [exporting, setExporting] = useState(false);
   const inFlight = useRef(false);
@@ -63,7 +65,7 @@ export function SummaryExportButton({
   return (
     <button
       type="button"
-      className="btn btn-sm btn-primary"
+      className={`btn btn-primary ${size === "md" ? "" : "btn-sm"}`}
       onClick={exportSummary}
       disabled={exporting}
       aria-busy={exporting}

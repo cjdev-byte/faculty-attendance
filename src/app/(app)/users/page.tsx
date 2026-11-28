@@ -38,8 +38,13 @@ export default async function UsersPage() {
   const canGrant = (name: string) => actor.permissions.includes(name);
 
   return (
-    <div className="space-y-8">
-      <h1 className="page-title">Users and Roles</h1>
+    <div className="space-y-6">
+      <div>
+        <h1 className="page-title">Users and Roles</h1>
+        <p className="page-subtitle">
+          Manage accounts, role assignments and role permissions for this system.
+        </p>
+      </div>
 
       {canManageUsers ? (
         <section className="card">

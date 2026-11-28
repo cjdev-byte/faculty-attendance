@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { X } from "lucide-react";
+import { IconButton } from "@/components/ui";
 import type { FacultySearchResult } from "@/lib/custom-sheet-faculty";
 
 export function CustomFacultySearch({
@@ -28,6 +30,7 @@ export function CustomFacultySearch({
     availableCourses[0]?.id ?? null,
   );
   const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
     null,
@@ -86,6 +89,7 @@ export function CustomFacultySearch({
     let active = true;
     const timer = setTimeout(async () => {
       setLoading(true);
+      setSearchError(null);
       try {
         const params = new URLSearchParams({
           q: query,
@@ -100,10 +104,14 @@ export function CustomFacultySearch({
         if (active) {
           setResults(data.results ?? []);
           setActiveIndex(-1);
+          setSearchError(null);
         }
       } catch (err) {
         if (active) {
           console.error("Custom faculty search error:", err);
+          setResults([]);
+          setActiveIndex(-1);
+          setSearchError("Could not load faculty results. Please try again.");
         }
       } finally {
         if (active) setLoading(false);
@@ -227,20 +235,20 @@ export function CustomFacultySearch({
             enterKeyHint="search"
           />
           {selectedFaculty ? (
-            <button
-              type="button"
-              aria-label="Clear selected faculty"
+            <IconButton
+              icon={X}
+              label="Clear selected faculty"
+              tooltip="Clear selection"
+              variant="ghost"
+              size="xs"
               onClick={() => {
                 setSelectedFaculty(null);
                 setQuery("");
                 setIsOpen(true);
                 setActiveIndex(-1);
               }}
-              className="absolute right-2 top-1/2 inline-flex min-w-6 -translate-y-1/2 items-center justify-center text-muted hover:text-ink text-xs font-bold"
-              title="Clear selection"
-            >
-              &times;
-            </button>
+              className="absolute right-0.5 top-1/2 -translate-y-1/2 text-muted hover:text-ink"
+            />
           ) : loading ? (
             <progress
               className="loading-spinner absolute right-2 top-1/2 -translate-y-1/2 text-muted"
@@ -256,8 +264,12 @@ export function CustomFacultySearch({
             hidden={!isOpen}
             className="absolute left-0 z-50 mt-1 max-h-60 w-[min(20rem,calc(100vw-4rem))] overflow-y-auto rounded-md border border-line bg-white p-1 shadow-lg text-xs"
           >
-              {results.length === 0 ? (
-                <div className="px-3 py-2 text-muted text-center">
+              {searchError ? (
+                <p role="alert" className="alert-collapsible alert-collapsible-error m-1">
+                  {searchError}
+                </p>
+              ) : results.length === 0 ? (
+                <div role="status" className="px-3 py-2 text-muted text-center">
                   {loading ? "Searching faculty records..." : "No matching faculty found"}
                 </div>
               ) : (
@@ -289,11 +301,11 @@ export function CustomFacultySearch({
                         <div className="font-medium truncate">
                           {item.fullName}
                           {item.departmentCode ? (
-                            <span className="ml-1.5 rounded bg-slate-100 px-1 py-0.2 text-[10px] text-slate-700">
+                            <span className="badge badge-neutral ml-1.5 px-1 py-0 text-[10px]">
                               {item.departmentCode}
                             </span>
                           ) : (
-                            <span className="ml-1.5 rounded bg-amber-50 px-1 py-0.2 text-[10px] text-amber-700">
+                            <span className="badge badge-warn ml-1.5 px-1 py-0 text-[10px]">
                               No dept
                             </span>
                           )}
@@ -304,11 +316,11 @@ export function CustomFacultySearch({
                       </div>
                       <div>
                         {current ? (
-                          <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600 shrink-0">
+                          <span className="badge badge-neutral shrink-0 px-1.5 py-0 text-[10px]">
                             On sheet
                           </span>
                         ) : item.isCustomSaved ? (
-                          <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] text-blue-700 shrink-0">
+                          <span className="badge badge-info shrink-0 px-1.5 py-0 text-[10px]">
                             Saved
                           </span>
                         ) : null}
@@ -328,7 +340,7 @@ export function CustomFacultySearch({
             </label>
             <select
               id={courseSelectId}
-              className="input text-xs py-1.5 w-24"
+              className="select text-xs py-1.5 w-24"
               value={selectedCourseId ?? ""}
               onChange={(e) => setSelectedCourseId(e.target.value ? Number(e.target.value) : null)}
               title="Attach to program sheet"

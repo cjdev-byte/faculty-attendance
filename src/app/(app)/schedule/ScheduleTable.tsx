@@ -4,7 +4,7 @@ import { useActionState, useEffect, useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { IconButton } from "@/components/ui";
-import { Modal } from "../Modal";
+import { ActionModal } from "@/components/ui";
 import { deleteScheduleSlot, updateScheduleSlot, type ScheduleEditState } from "./actions";
 import { WEEKDAY_NAMES, formatTime12 } from "@/lib/dates";
 
@@ -281,28 +281,28 @@ function DeleteModal({
   }, [state, onDeleted]);
 
   return (
-    <Modal open onClose={onClose} labelledBy="delete-slot-title" className="max-w-md">
-        <h2 id="delete-slot-title" className="section-title">
-          Delete schedule
-        </h2>
-        <p className="mt-2 text-sm text-muted">
-          CN {row.cn} &middot; {row.subject} &middot; {WEEKDAY_NAMES[row.weekday]}{" "}
-          {formatTime12(row.startTime)}–{formatTime12(row.endTime)}
-        </p>
-
+    <ActionModal
+      open
+      onClose={onClose}
+      title="Delete schedule"
+      description={`CN ${row.cn} · ${row.subject} · ${WEEKDAY_NAMES[row.weekday]} ${formatTime12(row.startTime)}–${formatTime12(row.endTime)}`}
+      maxWidth="max-w-md"
+      dismissible={!pending}
+      closeLabel="Close delete schedule"
+    >
         {blocked ? (
-          <p className="mt-3 alert alert-error block" role="alert">
+          <p className="alert alert-error" role="alert">
             This schedule has {row.attendanceCount} encoded attendance record(s) and cannot be
             deleted. Deleting it would damage historical attendance and reports.
           </p>
         ) : (
-          <p className="mt-3 text-sm">
+          <p className="text-sm">
             This will permanently remove this schedule slot. This cannot be undone.
           </p>
         )}
 
         {!state.ok && state.message ? (
-          <p className="mt-3 alert alert-error block" role="alert">
+          <p className="alert alert-error" role="alert">
             {state.message}
           </p>
         ) : null}
@@ -321,7 +321,7 @@ function DeleteModal({
             {pending ? "Deleting…" : "Delete schedule"}
           </button>
         </form>
-    </Modal>
+    </ActionModal>
   );
 }
 
@@ -348,25 +348,16 @@ function EditModal({
   }, [state, onSaved]);
 
   return (
-    <Modal
+    <ActionModal
       open
       onClose={onClose}
-      label={`Edit schedule ${row.cn}`}
-      className="w-[min(94vw,42rem)] max-w-none p-0"
+      title="Edit schedule"
+      description={`CN ${row.cn} · ${row.subject}`}
+      maxWidth="max-w-2xl"
+      dismissible={!pending}
+      closeLabel="Close edit schedule"
     >
-        <div className="flex items-center justify-between border-b border-line px-5 py-3">
-          <div>
-            <h2 className="section-title">Edit schedule</h2>
-            <p className="text-xs text-muted">
-              CN {row.cn} &middot; {row.subject}
-            </p>
-          </div>
-          <button type="button" onClick={onClose} className="btn btn-sm btn-ghost" aria-label="Close">
-            ✕
-          </button>
-        </div>
-
-        <form action={action} className="space-y-5 px-5 py-5">
+        <form action={action} className="space-y-5">
           <input type="hidden" name="id" value={row.id} />
 
           {state.message && !state.ok ? (
@@ -376,7 +367,7 @@ function EditModal({
           ) : null}
 
           {locked ? (
-            <p className="alert alert-warn block">
+            <p className="alert alert-warn">
               This slot has {row.attendanceCount} encoded attendance record(s). The day and time are
               locked to protect historical data. Room, faculty and other details can still be changed.
             </p>
@@ -609,6 +600,6 @@ function EditModal({
             </button>
           </div>
         </form>
-    </Modal>
+    </ActionModal>
   );
 }

@@ -2,8 +2,9 @@
 
 import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Plus } from "lucide-react";
 import { toast } from "sonner";
-import { Modal } from "../Modal";
+import { ActionModal } from "@/components/ui";
 import { createScheduleSlot, type ScheduleEditState } from "./actions";
 import { WEEKDAY_NAMES } from "@/lib/dates";
 
@@ -40,7 +41,8 @@ export function NewScheduleButton({
             : "Choose a specific academic year and semester first"
         }
       >
-        + New schedule
+        <Plus className="h-4 w-4" aria-hidden />
+        New schedule
       </button>
 
       {open && term ? (
@@ -88,28 +90,15 @@ function NewScheduleForm({
   }, [state.ok, state.message, onSaved, router]);
 
   return (
-    <Modal open onClose={onClose} labelledBy="new-schedule-title" dismissible={!pending}>
-      <div className="flex items-center justify-between border-b border-line px-5 py-3">
-        <div>
-          <h2 id="new-schedule-title" className="section-title">
-            New schedule
-          </h2>
-          <p className="text-xs text-muted">
-            {term.schoolYear} · {term.semester}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="btn btn-sm btn-ghost"
-          aria-label="Close"
-          disabled={pending}
-        >
-          ✕
-        </button>
-      </div>
-
-      <form action={action} className="space-y-5 px-5 py-5">
+    <ActionModal
+      open
+      onClose={onClose}
+      title="New schedule"
+      description={`${term.schoolYear} · ${term.semester}`}
+      dismissible={!pending}
+      closeLabel="Close new schedule"
+    >
+      <form action={action} className="space-y-5">
         <input type="hidden" name="termSchoolYear" value={term.schoolYear} />
         <input type="hidden" name="termSemester" value={term.semester} />
 
@@ -331,6 +320,6 @@ function NewScheduleForm({
           </button>
         </div>
       </form>
-    </Modal>
+    </ActionModal>
   );
 }

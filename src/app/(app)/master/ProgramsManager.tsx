@@ -93,7 +93,7 @@ export function ProgramsManager({
                       <ActionIconButton
                         action={deleteCourse}
                         icon={Trash2}
-                        label="Delete"
+                        label={`Delete program ${c.code}`}
                         tooltip={`Delete program ${c.code}`}
                         variant="danger"
                         fields={{ id: c.id }}

@@ -99,7 +99,7 @@ export function RoomsManager({
                       <ActionIconButton
                         action={deleteRoom}
                         icon={Trash2}
-                        label="Delete"
+                        label={`Delete room ${r.code}`}
                         tooltip={`Delete room ${r.code}`}
                         variant="danger"
                         fields={{ id: r.id }}
@@ -156,7 +156,7 @@ export function RoomsManager({
               <label className="label" htmlFor="room-type">
                 Type
               </label>
-              <select id="room-type" name="type" className="input select" defaultValue="PHYSICAL">
+              <select id="room-type" name="type" className="select" defaultValue="PHYSICAL">
                 <option value="PHYSICAL">Physical Classroom / Laboratory</option>
                 <option value="ONLINE">Online Instruction</option>
                 <option value="TBA">TBA (To Be Announced)</option>

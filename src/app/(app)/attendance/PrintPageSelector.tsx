@@ -38,7 +38,7 @@ export function PrintPageSelector({
   }
 
   return (
-    <div className="no-print rounded-lg border border-line bg-white/80 p-3 shadow-sm print:hidden">
+    <div className="no-print rounded-lg border border-line bg-white p-3 shadow-sm print:hidden">
       <div className="flex flex-wrap items-end gap-3">
         <div>
           <label className="label mb-1" htmlFor="print-page">
@@ -47,7 +47,7 @@ export function PrintPageSelector({
           <div className="flex items-center gap-2">
             <select
               id="print-page"
-              className="input h-9 w-24"
+              className="select w-24"
               value={page}
               onChange={(e) => setPage(e.target.value)}
               aria-invalid={error ? true : undefined}
@@ -84,6 +84,8 @@ export function PrintPageSelector({
               const params = new URLSearchParams(searchParams.toString());
               params.delete("page");
               params.delete("autoprint");
+              setPage("1");
+              setError(null);
               router.push(`${pathname}?${params.toString()}`);
             }}
           >
@@ -96,7 +98,7 @@ export function PrintPageSelector({
         )}
       </div>
       {error ? (
-        <p id={errorId} role="alert" className="mt-2 text-xs text-red-700">
+        <p id={errorId} role="alert" className="status-inline status-inline-error mt-2">
           {error}
         </p>
       ) : null}

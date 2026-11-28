@@ -275,8 +275,14 @@ dialog::backdrop {
   .textarea {
     @apply h-auto py-2;
   }
-  .select {
+  .select,
+  .input:is(select) {
     @apply pr-8;
+  }
+  /* Native checks/radios follow the institutional accent instead of the UA blue. */
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--navy-2);
   }
   /* Native constraint feedback, only after the user has interacted. */
   .input:user-invalid,

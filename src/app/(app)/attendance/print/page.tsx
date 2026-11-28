@@ -732,7 +732,12 @@ export default async function PrintPage({
         </details>
       ) : null}
 
-      <PrintPageSelector totalPages={totalPages} currentPage={validPage} />
+      {/* Remount on page changes so the selector never retains a stale URL value. */}
+      <PrintPageSelector
+        key={validPage ?? "all"}
+        totalPages={totalPages}
+        currentPage={validPage}
+      />
       <AutoPrint enabled={params.autoprint === "1" && validPage != null} />
 
       {reviewSlots.length > 0 ? (

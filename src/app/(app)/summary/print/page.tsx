@@ -166,6 +166,7 @@ export default async function SummaryPrintPage({
               href={`/api/summary/export?${qs.toString()}`}
               label={selectedFaculty ? "Export all to Excel" : "Export to Excel"}
               title="Download the workbook for this same scope and date range"
+              size="md"
             />
           ) : null}
         </div>

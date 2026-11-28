@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Settings2, Power, RotateCcw, Shield, KeyRound } from "lucide-react";
 import { ActionForm } from "../ActionForm";
+import { ScrollArea } from "../ScrollArea";
 import { ActionModal, ActionIconButton, IconButton } from "@/components/ui";
 import { assignRoles, resetPassword, toggleUserActive } from "./actions";
 
@@ -33,7 +34,7 @@ export function UsersTable({
 
   return (
     <>
-      <div role="region" aria-label="Users" tabIndex={0} className="scroll-region overflow-auto">
+      <ScrollArea label="Users">
         <table className="data-table">
           <caption className="visually-hidden">Users</caption>
           <thead>
@@ -79,7 +80,9 @@ export function UsersTable({
                       <ActionIconButton
                         action={toggleUserActive}
                         icon={u.active ? Power : RotateCcw}
-                        label={u.active ? "Deactivate" : "Activate"}
+                        label={
+                          u.active ? `Deactivate ${u.name}` : `Reactivate ${u.name}`
+                        }
                         tooltip={
                           u.active
                             ? `Deactivate ${u.name}`
@@ -118,7 +121,7 @@ export function UsersTable({
             ) : null}
           </tbody>
         </table>
-      </div>
+      </ScrollArea>
 
       {/* Manage User Modal */}
       {managingUser ? (

@@ -2,6 +2,8 @@
 
 import { Fragment, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Minus } from "lucide-react";
+import { IconButton } from "@/components/ui";
 import { useConfirm } from "../confirm";
 import { buildProgramSheet, paginateColumns, type SheetSlot } from "@/lib/attendance-sheet";
 import { formatISODate, formatLong } from "@/lib/dates";
@@ -231,16 +233,16 @@ function ProgramSheetPage({
                     </span>
                   ) : null}
                   {(sheetKey || onRemoveFaculty) ? (
-                    <button
-                      type="button"
-                      aria-label={`Remove ${col.label} from this sheet`}
-                      title={`Remove ${col.label} from this sheet`}
+                    <IconButton
+                      icon={Minus}
+                      label={`Remove ${col.label} from this sheet`}
+                      tooltip={`Remove ${col.label} from this sheet`}
+                      variant="ghost"
+                      size="xs"
                       onClick={() => handleRemove(col.facultyId, col.label, Boolean(col.isCustom))}
                       disabled={removingId === col.facultyId}
-                      className="no-print ml-0.5 inline-flex h-4 min-w-6 items-center justify-center rounded text-muted transition-colors hover:bg-red-50 hover:text-red-600 cursor-pointer text-xs leading-none"
-                    >
-                      {removingId === col.facultyId ? "…" : "\u2212"}
-                    </button>
+                      className="no-print ml-0.5 h-5 w-5 min-h-[1.25rem] min-w-[1.25rem] p-0 text-muted hover:bg-red-50 hover:text-red-600"
+                    />
                   ) : null}
                 </div>
               </th>

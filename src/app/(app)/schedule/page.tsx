@@ -184,12 +184,13 @@ export default async function SchedulePage({
           })`
         : `CET — College of Engineering and Technology (${collegeOptions.all.length} programs)`;
   const hasScope = Boolean(scope.college || scope.program);
+  const hasFilters = hasScope || Boolean(params.day) || q.length > 0;
+  // Clear filters resets scope, day and search while preserving the academic
+  // period, which is the page context rather than a filter.
   const clearHref = (() => {
     const next = new URLSearchParams();
     if (params.year) next.set("year", params.year);
     if (params.sem) next.set("sem", params.sem);
-    if (params.day !== undefined && params.day !== "") next.set("day", params.day);
-    if (q) next.set("q", q);
     const s = next.toString();
     return s ? `/schedule?${s}` : "/schedule";
   })();
@@ -199,7 +200,7 @@ export default async function SchedulePage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="page-title">Schedule</h1>
-          <p className="text-sm text-muted">
+          <p className="page-subtitle">
             {selectedTerm
               ? `${selectedTerm.schoolYear} · ${selectedTerm.semester}`
               : "All academic years and semesters"}
@@ -219,7 +220,7 @@ export default async function SchedulePage({
           ) : null}
           {canImport ? (
             <Link className="btn btn-primary" href={importHref}>
-              Import schedules
+              Import Schedule
             </Link>
           ) : null}
         </div>
@@ -230,7 +231,7 @@ export default async function SchedulePage({
           <label className="label" htmlFor="year">
             Academic year
           </label>
-          <select id="year" name="year" defaultValue={selectedYear} className="input">
+          <select id="year" name="year" defaultValue={selectedYear} className="select">
             {years.map((y) => (
               <option key={y} value={y}>
                 {y}
@@ -243,7 +244,7 @@ export default async function SchedulePage({
           <label className="label" htmlFor="sem">
             Semester
           </label>
-          <select id="sem" name="sem" defaultValue={selectedSem} className="input">
+          <select id="sem" name="sem" defaultValue={selectedSem} className="select">
             <option value="1st Semester">1st Semester</option>
             <option value="2nd Semester">2nd Semester</option>
             <option value="Summer">Summer</option>
@@ -261,7 +262,7 @@ export default async function SchedulePage({
           <label className="label" htmlFor="day">
             Day
           </label>
-          <select id="day" name="day" defaultValue={params.day ?? ""} className="input">
+          <select id="day" name="day" defaultValue={params.day ?? ""} className="select">
             <option value="">All days</option>
             {WEEKDAY_NAMES.map((name, index) => (
               <option key={index} value={index}>
@@ -290,8 +291,8 @@ export default async function SchedulePage({
 
       <p className="text-xs text-muted">
         Scope: <strong>{scopeLabel}</strong> · {total} matching slot{total === 1 ? "" : "s"}.
-        {hasScope ? (
-          <Link className="ml-2 underline" href={clearHref}>
+        {hasFilters ? (
+          <Link className="btn btn-ghost btn-sm" href={clearHref}>
             Clear filters
           </Link>
         ) : null}
@@ -305,7 +306,7 @@ export default async function SchedulePage({
           courses={courseOptions}
           canEdit={canEdit}
           emptyMessage={
-            q || hasScope || params.day
+            hasFilters
               ? "No schedule slots match your filters."
               : selectedTerm
                 ? `No schedules for ${selectedTerm.schoolYear} ${selectedTerm.semester}. Import a schedule first.`

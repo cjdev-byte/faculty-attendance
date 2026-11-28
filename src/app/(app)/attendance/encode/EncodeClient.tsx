@@ -144,6 +144,7 @@ export function EncodeClient({
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const columnHeaders = useRef(new Map<number, HTMLTableCellElement>());
   const suggestionListId = useId();
+  const validationMessageId = useId();
 
   // Autosave working state as a private draft. This never writes attendance.
   useEffect(() => {
@@ -745,9 +746,7 @@ export function EncodeClient({
           <span className="badge badge-warn">
             {restoredDraft ? "Draft restored" : "Unsaved changes"}
           </span>
-        ) : savedInfo ? null : (
-          <span className="badge badge-neutral">Draft</span>
-        )}
+        ) : null}
         <DraftIndicator
           state={saveState}
           authExpired={authExpired}
@@ -977,6 +976,13 @@ export function EncodeClient({
         </span>
       </div>
 
+      {allCells.length === 0 ? (
+        <p className="alert alert-info">
+          No scheduled hours exist for this date and scope. Adjust the filters or import a schedule
+          before encoding attendance.
+        </p>
+      ) : null}
+
       <ScrollArea
         className="rounded-md border border-line bg-white"
         label="Attendance encoding grid"
@@ -998,7 +1004,7 @@ export function EncodeClient({
                 const headerTone = focused
                   ? "bg-navy-2 text-white"
                   : columnSelected
-                    ? "bg-blue-50 text-navy"
+                    ? "bg-navy-2/10 text-navy"
                     : filtering && !matched
                       ? "bg-slate-50 text-muted"
                       : "bg-slate-100";
@@ -1036,7 +1042,7 @@ export function EncodeClient({
                     className={
                       "border border-line px-2 py-1 text-xs transition-colors " +
                       (focusedFacultyId === col.facultyId
-                        ? "bg-blue-50 text-navy"
+                        ? "bg-navy-2/10 text-navy"
                         : "bg-slate-100 hover:bg-slate-200")
                     }
                     {...columnPointerProps(colIndex)}
@@ -1048,7 +1054,7 @@ export function EncodeClient({
                     className={
                       "border border-line px-2 py-1 text-xs transition-colors " +
                       (focusedFacultyId === col.facultyId
-                        ? "bg-blue-50 text-navy"
+                        ? "bg-navy-2/10 text-navy"
                         : "bg-slate-100 hover:bg-slate-200")
                     }
                     {...columnPointerProps(colIndex)}
@@ -1096,6 +1102,7 @@ export function EncodeClient({
                       invalid={
                         cellStatus === "absent" && (cellValue?.reason ?? "").trim().length < 2
                       }
+                      validationMessageId={validationMessageId}
                       checked={selected.has(cell.key)}
                       onToggleCheck={(shiftKey) => {
                         if (suppressCheckClick.current) {
@@ -1129,7 +1136,7 @@ export function EncodeClient({
                             "min-w-[6rem] border border-line px-1 py-1 text-center align-middle text-xs font-medium transition-colors " +
                             dimClass +
                             (focusedColumn
-                              ? " bg-blue-50/60 ring-1 ring-inset ring-navy-2/40"
+                              ? " bg-navy-2/10 ring-1 ring-inset ring-navy-2/40"
                               : " hover:bg-slate-50")
                           }
                           {...columnPointerProps(colIndex)}
@@ -1193,14 +1200,16 @@ export function EncodeClient({
           {savingOfficial ? "Saving…" : "Save Attendance"}
         </button>
         {hasInvalid ? (
-          <span className="text-xs text-red-700">
-            {invalidCells.length} absence(s) need a reason.
-          </span>
+          <p id={validationMessageId} role="alert" className="status-inline status-inline-error">
+            {invalidCells.length} absence(s) need a reason before saving.
+          </p>
         ) : null}
         {message ? (
           <span
             role={message.ok ? "status" : "alert"}
-            className={"text-sm " + (message.ok ? "text-green-700" : "text-red-700")}
+            className={
+              "status-inline " + (message.ok ? "status-inline-success" : "status-inline-error")
+            }
           >
             {message.text}
           </span>
@@ -1245,7 +1254,7 @@ function DraftIndicator({
         </span>
       ) : null}
       {onDiscard ? (
-        <button type="button" className="text-xs text-muted underline" onClick={onDiscard}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onDiscard}>
           Discard draft
         </button>
       ) : null}
@@ -1280,6 +1289,7 @@ function EntryControl({
   value,
   locked,
   invalid,
+  validationMessageId,
   checked,
   onToggleCheck,
   setStatus,
@@ -1289,6 +1299,7 @@ function EntryControl({
   value: CellValue | undefined;
   locked: boolean;
   invalid: boolean;
+  validationMessageId: string;
   checked: boolean;
   onToggleCheck: (shiftKey: boolean) => void;
   setStatus: (status: AttendanceStatus) => void;
@@ -1296,13 +1307,14 @@ function EntryControl({
 }) {
   const status = value?.status ?? "unset";
   const roomOverrideId = useId();
+  const describedBy = invalid ? validationMessageId : undefined;
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-1.5">
         <span className="inline-flex min-h-[var(--target-size)] min-w-[var(--target-size)] shrink-0 items-center justify-center">
           <input
             type="checkbox"
-            className="h-3.5 w-3.5 shrink-0 accent-blue-600"
+            className="h-3.5 w-3.5 shrink-0 accent-navy-2"
             checked={checked}
             disabled={locked}
             aria-label={`Select hour ${cell.key}`}
@@ -1323,6 +1335,7 @@ function EntryControl({
           value={status}
           disabled={locked}
           aria-label={`Attendance status for ${cell.key}`}
+          aria-describedby={describedBy}
           onChange={(e) => setStatus(e.target.value as AttendanceStatus)}
         >
           <option value="unset">Select Entry</option>
@@ -1342,6 +1355,8 @@ function EntryControl({
           disabled={locked}
           maxLength={500}
           aria-label={`Reason for absence ${cell.key}`}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
           onChange={(e) => update(cell.key, { reason: e.target.value })}
         />
       ) : null}

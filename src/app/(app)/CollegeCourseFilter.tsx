@@ -59,7 +59,7 @@ export function CollegeCourseFilter({
         <select
           id={`${idPrefix}-program`}
           name="program"
-          className="input"
+          className="select"
           value={selectedProgram}
           onChange={(e) => setSelectedProgram(e.target.value)}
         >
