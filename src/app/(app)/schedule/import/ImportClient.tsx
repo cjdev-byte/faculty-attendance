@@ -1,11 +1,20 @@
 "use client";
 
 import { useRef, useState, type DragEvent } from "react";
-import { FileSpreadsheet, UploadCloud, X } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  FileSpreadsheet,
+  Info,
+  ShieldCheck,
+  UploadCloud,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useConfirm } from "../../confirm";
 import { IconButton } from "@/components/ui";
-import type { ImportPlan, CommitResult } from "@/lib/import";
+import type { CommitResult, ImportPlan, PlannedSlot } from "@/lib/import";
 import { WEEKDAY_SHORT } from "@/lib/dates";
 import {
   IMPORT_RANGE_OPTIONS,
@@ -65,6 +74,49 @@ function formatFileSize(bytes: number) {
   const value = bytes / 1024 ** index;
   return `${value >= 10 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
 }
+
+type RowIssueLevel = "valid" | "warning" | "error";
+
+// Workbook-level findings are stored with row 0. They belong in the file-level
+// issue lists, never attached to an individual parsed slot.
+function groupMessagesByRow(messages: { row: number; message: string }[]) {
+  const grouped = new Map<number, string[]>();
+  for (const item of messages) {
+    if (item.row <= 0) continue;
+    const list = grouped.get(item.row) ?? [];
+    list.push(item.message);
+    grouped.set(item.row, list);
+  }
+  return grouped;
+}
+
+function describeSlotIssues(
+  slot: PlannedSlot,
+  errorsByRow: Map<number, string[]>,
+  warningsByRow: Map<number, string[]>,
+) {
+  const rowErrors = errorsByRow.get(slot.rowNumber) ?? [];
+  const rowWarnings = warningsByRow.get(slot.rowNumber) ?? [];
+  const notes: { level: "error" | "warning"; label: string; message: string }[] = [
+    ...rowErrors.map((message) => ({ level: "error" as const, label: "Error", message })),
+    ...slot.messages.map((message) => ({ level: "warning" as const, label: "Note", message })),
+    ...rowWarnings.map((message) => ({ level: "warning" as const, label: "Warning", message })),
+  ];
+  const level: RowIssueLevel =
+    slot.status === "error" || rowErrors.length > 0
+      ? "error"
+      : notes.length > 0
+        ? "warning"
+        : "valid";
+  return { level, notes };
+}
+
+const SLOT_ACTION_LABELS: Record<string, string> = {
+  new: "New",
+  update: "Update",
+  unchanged: "No change",
+  error: "Error",
+};
 
 export function ImportClient({
   defaultSchoolYear,
@@ -372,6 +424,16 @@ export function ImportClient({
     <div className="space-y-6">
       {dialog}
       <div className="card space-y-4">
+        <div className="flex items-start gap-2 rounded-md border border-line bg-slate-50 px-3 py-2">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-navy-2" aria-hidden="true" />
+          <div>
+            <p className="text-sm font-semibold text-navy">Before importing</p>
+            <p className="text-xs text-muted">
+              Select a workbook, confirm the academic period and range, then generate a preview.
+              Nothing is saved until you confirm the final import.
+            </p>
+          </div>
+        </div>
         <div>
           <label className="label" htmlFor="schedule-file">
             Schedule Excel file (.xlsx)
@@ -405,11 +467,11 @@ export function ImportClient({
               className={`h-7 w-7 shrink-0 ${isDragging ? "text-navy-2" : "text-navy"}`}
               aria-hidden="true"
             />
-            <span className="text-sm font-medium text-navy">
-              {isDragging ? "Drop the workbook to select it" : "Drop your schedule workbook here"}
+            <span className="text-sm font-semibold text-navy">
+              {isDragging ? "Drop the workbook to select it" : "Choose the schedule workbook"}
             </span>
             <span id="schedule-file-hint" className="text-xs text-muted">
-              or click to browse · supported: .xlsx, .xls
+              Drop a .xlsx or .xls file here, or click to browse
             </span>
           </button>
           {file ? (
@@ -438,8 +500,13 @@ export function ImportClient({
             </div>
           ) : null}
           {fileError ? (
-            <p id="schedule-file-error" role="alert" className="mt-2 text-xs font-medium text-red-700">
-              {fileError}
+            <p
+              id="schedule-file-error"
+              role="alert"
+              className="mt-2 flex items-start gap-2 text-xs font-medium text-red-700"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{fileError}</span>
             </p>
           ) : null}
         </div>
@@ -486,8 +553,13 @@ export function ImportClient({
               ))}
             </select>
           </div>
-          <button className="btn btn-primary" onClick={preview} disabled={!file || loading}>
-            {loading ? "Working…" : "Preview import"}
+          <button
+            className="btn btn-primary"
+            onClick={preview}
+            disabled={!file || loading}
+            aria-busy={loading}
+          >
+            {loading ? (plan ? "Importing…" : "Generating preview…") : "Preview import"}
           </button>
         </div>
 
@@ -556,8 +628,9 @@ export function ImportClient({
             </>
           ) : null}
           {rangeError() ? (
-            <p className="w-full text-xs text-red-600" role="alert">
-              {rangeError()}
+            <p className="flex w-full items-start gap-2 text-xs font-medium text-red-700" role="alert">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{rangeError()}</span>
             </p>
           ) : null}
         </div>
@@ -637,36 +710,80 @@ export function ImportClient({
 
       {error ? (
         <div role="alert" className="alert alert-error">
-          {error}
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <div>
+            <p className="font-semibold">Action needed</p>
+            <p className="mt-0.5">{error}</p>
+            <p className="mt-1 text-xs">
+              Review the message, correct the workbook or settings if needed, then try again.
+            </p>
+          </div>
         </div>
       ) : null}
 
       {termWarning ? (
         <div role="status" className="alert alert-warn">
-          {termWarning}
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{termWarning}</span>
         </div>
       ) : null}
 
       {result ? (
         <div role="status" className="alert alert-success">
-          {reprocessOnly ? "Reprocess" : "Import"} complete into {schoolYear.trim()} {semester}:{" "}
-          {result.created} added, {result.updated} updated, {result.unchanged} unchanged.{" "}
-          {result.facultyCreated} new faculty, {result.programsCreated} new program(s),{" "}
-          {result.roomsCreated} new room(s).
-          {result.skippedNew > 0
-            ? ` ${result.skippedNew} new slot(s) were skipped because reprocessing never creates new meetings.`
-            : ""}
-          {result.skippedOutOfScope > 0
-            ? ` ${result.skippedOutOfScope} slot(s) left untouched because they are outside the selected college/course.`
-            : ""}
-          {result.ambiguousUnlinked > 0
-            ? ` ${result.ambiguousUnlinked} instructor link(s) were left unlinked because the name matches more than one faculty record; resolve them and import again.`
-            : ""}
-          {result.batchId ? ` Recorded as import batch #${result.batchId}.` : ""}
-          {result.attendanceRowsCreated > 0
-            ? ` ${result.attendanceRowsCreated} blank attendance row(s) were created across ${result.attendanceDates} date(s) in the selected range; encoded attendance was left untouched.`
-            : " No attendance rows were created."}
-          {result.errors > 0 ? ` ${result.errors} row(s) were skipped.` : ""}
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <div>
+            <p className="font-semibold">
+              {reprocessOnly ? "Reprocess" : "Import"} complete into {schoolYear.trim()} {semester}
+            </p>
+            <p className="mt-0.5">
+              {result.created} added, {result.updated} updated, {result.unchanged} unchanged.{" "}
+              {result.facultyCreated} new faculty, {result.programsCreated} new program(s),{" "}
+              {result.roomsCreated} new room(s).
+              {result.skippedNew > 0
+                ? ` ${result.skippedNew} new slot(s) were skipped because reprocessing never creates new meetings.`
+                : ""}
+              {result.skippedOutOfScope > 0
+                ? ` ${result.skippedOutOfScope} slot(s) left untouched because they are outside the selected college/course.`
+                : ""}
+              {result.ambiguousUnlinked > 0
+                ? ` ${result.ambiguousUnlinked} instructor link(s) were left unlinked because the name matches more than one faculty record; resolve them and import again.`
+                : ""}
+              {result.batchId ? ` Recorded as import batch #${result.batchId}.` : ""}
+              {result.attendanceRowsCreated > 0
+                ? ` ${result.attendanceRowsCreated} blank attendance row(s) were created across ${result.attendanceDates} date(s) in the selected range; encoded attendance was left untouched.`
+                : " No attendance rows were created."}
+              {result.errors > 0 ? ` ${result.errors} row(s) were skipped.` : ""}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {loading && !plan ? (
+        <div role="status" aria-live="polite" className="card flex flex-wrap items-center gap-4">
+          <progress
+            aria-label="Generating schedule preview"
+            className="h-2 w-full max-w-sm"
+            style={{ accentColor: "#142b4a" }}
+          />
+          <div>
+            <p className="text-sm font-semibold text-navy">Generating preview…</p>
+            <p className="text-xs text-muted">
+              Reading the workbook and checking its rows. No schedule is written at this stage.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {file && !plan && !loading && !error && !result ? (
+        <div className="card flex items-start gap-3 bg-slate-50">
+          <FileSpreadsheet className="mt-0.5 h-5 w-5 shrink-0 text-navy-2" aria-hidden="true" />
+          <div>
+            <p className="text-sm font-semibold text-navy">Preview not generated yet</p>
+            <p className="mt-0.5 text-xs text-muted">
+              Review parsed rows, validation messages, and the import scope before anything is
+              written. Select “Preview import” when you are ready.
+            </p>
+          </div>
         </div>
       ) : null}
 
@@ -830,8 +947,51 @@ function PlanView({
     ? plan.sourceSemesters.filter((entry) => entry.semester !== plan.targetTerm!.semester)
     : [];
 
+  const errorsByRow = groupMessagesByRow(plan.errors);
+  const warningsByRow = groupMessagesByRow(plan.warnings);
+  const summaryItems = [
+    { label: "Total rows", value: s.dataRows, icon: FileSpreadsheet, tone: "text-navy" },
+    { label: "Valid rows", value: s.parsedRows, icon: CheckCircle2, tone: "text-green-700" },
+    { label: "Invalid rows", value: s.errorRows, icon: AlertCircle, tone: "text-red-700" },
+    { label: "Rows with warnings", value: s.warningRows, icon: AlertTriangle, tone: "text-amber-700" },
+  ];
+  const ReadinessIcon =
+    unresolvedAmbiguous.length > 0 ? AlertCircle : scopeChanges === 0 ? Info : CheckCircle2;
+  const readinessTone =
+    unresolvedAmbiguous.length > 0
+      ? "text-red-700"
+      : scopeChanges === 0
+        ? "text-muted"
+        : "text-green-700";
+
   return (
     <div className="space-y-4">
+      <div className="card">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-navy">Preview summary</h2>
+            <p className="text-xs text-muted">
+              Counts describe the whole workbook, before the selected import scope is applied.
+            </p>
+          </div>
+          <span className="badge badge-neutral">Whole file</span>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-4">
+          {summaryItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <div key={item.label} className="bg-white px-3 py-2">
+                <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  {item.label}
+                </p>
+                <p className={`mt-1 text-lg font-bold tabular-nums ${item.tone}`}>{item.value}</p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {plan.targetTerm ? (
         <p className="text-sm text-muted">
           Importing into{" "}
@@ -1283,10 +1443,19 @@ function PlanView({
 
       {plan.errors.length ? (
         <Section title={`Errors (${plan.errors.length})`} tone="red">
-          <ul className="space-y-1">
+          <p className="mb-2 flex items-start gap-2 text-xs font-medium text-red-800">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Fix these rows in the workbook, then generate a new preview. These rows are not written
+            to the schedule.
+          </p>
+          <ul className="space-y-1.5 text-xs">
             {plan.errors.map((e, i) => (
-              <li key={i}>
-                <span className="font-mono text-xs">Row {e.row}</span> — {e.message}
+              <li key={i} className="flex items-start gap-2">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-red-800">
+                  <AlertCircle className="h-3 w-3" aria-hidden="true" />
+                  {e.row > 0 ? `Row ${e.row}` : "Workbook"}
+                </span>
+                <span>{e.message}</span>
               </li>
             ))}
           </ul>
@@ -1298,10 +1467,19 @@ function PlanView({
 
       {plan.warnings.length ? (
         <Section title={`Warnings (${plan.warnings.length})`} tone="amber">
-          <ul className="space-y-1">
+          <p className="mb-2 flex items-start gap-2 text-xs font-medium text-amber-900">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Review these rows before importing. They are not errors, but the note may need a change
+            in the workbook.
+          </p>
+          <ul className="space-y-1.5 text-xs">
             {plan.warnings.map((e, i) => (
-              <li key={i}>
-                <span className="font-mono text-xs">Row {e.row}</span> — {e.message}
+              <li key={i} className="flex items-start gap-2">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-900">
+                  <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                  {e.row > 0 ? `Row ${e.row}` : "Workbook"}
+                </span>
+                <span>{e.message}</span>
               </li>
             ))}
           </ul>
@@ -1337,48 +1515,108 @@ function PlanView({
       ) : null}
 
       <Section title={`Parsed schedule slots (${plan.slots.length})`}>
-        <div
-          role="region"
-          aria-label="Parsed schedule slots"
-          tabIndex={0}
-          className="scroll-region max-h-96 overflow-auto"
-        >
-          <table className="data-table">
-            <caption className="visually-hidden">Parsed schedule slots</caption>
-            <thead>
-              <tr>
-                <th scope="col">Program</th>
-                <th scope="col">CN</th>
-                <th scope="col">Subject</th>
-                <th scope="col">Section</th>
-                <th scope="col">Day</th>
-                <th scope="col">Time</th>
-                <th scope="col">Room</th>
-                <th scope="col">Faculty</th>
-                <th scope="col">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {plan.slots.slice(0, 500).map((slot, i) => (
-                <tr key={i}>
-                  <td>{slot.courseCode}</td>
-                  <td className="font-mono text-xs">{slot.cn}</td>
-                  <td>{slot.subject}</td>
-                  <td>{slot.section ?? "—"}</td>
-                  <td>{WEEKDAY_SHORT[slot.weekday]}</td>
-                  <td>
-                    {slot.start}–{slot.end}
-                  </td>
-                  <td>{slot.roomCode}</td>
-                  <td>{slot.facultyName ?? <span className="text-muted">TBA</span>}</td>
-                  <td>
-                    <span className={"badge " + (SPAN_STATUS[slot.status] ?? "")}>{slot.status}</span>
-                  </td>
+        <p className="mb-2 text-xs text-muted">
+          One line per meeting day. “Excel row” points to the original workbook row; “Validation”
+          uses only issues already found by this preview.
+        </p>
+        {plan.slots.length === 0 ? (
+          <div className="flex items-start gap-3 rounded-md border border-line bg-slate-50 px-3 py-4">
+            <FileSpreadsheet className="mt-0.5 h-5 w-5 shrink-0 text-navy-2" aria-hidden="true" />
+            <div>
+              <p className="text-sm font-semibold text-navy">No schedule slots were parsed</p>
+              <p className="mt-0.5 text-xs text-muted">
+                The preview found no usable day and time meetings. Review the errors and incomplete
+                schedules above, correct the workbook, then generate a new preview.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div
+            role="region"
+            aria-label="Parsed schedule slots table"
+            tabIndex={0}
+            className="scroll-region max-h-96 overflow-auto"
+          >
+            <table className="data-table min-w-[82rem] text-xs leading-snug">
+              <caption className="visually-hidden">
+                Parsed schedule slots with import action and validation status
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Excel row</th>
+                  <th scope="col">Program / course</th>
+                  <th scope="col">Class no. (CN)</th>
+                  <th scope="col">Subject</th>
+                  <th scope="col">Section</th>
+                  <th scope="col">Meeting day</th>
+                  <th scope="col">Meeting time</th>
+                  <th scope="col">Room</th>
+                  <th scope="col">Instructor</th>
+                  <th scope="col">Import action</th>
+                  <th scope="col">Validation</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {plan.slots.slice(0, 500).map((slot, i) => {
+                  const { level, notes } = describeSlotIssues(slot, errorsByRow, warningsByRow);
+                  const visibleNotes = notes.slice(0, 2);
+                  return (
+                    <tr
+                      key={`${slot.rowNumber}-${i}`}
+                      className={
+                        level === "error"
+                          ? "bg-red-50/40"
+                          : level === "warning"
+                            ? "bg-amber-50/30"
+                            : undefined
+                      }
+                    >
+                      <td className="whitespace-nowrap font-mono text-[11px] text-muted">
+                        {slot.rowNumber}
+                      </td>
+                      <td className="whitespace-nowrap font-medium">{slot.courseCode}</td>
+                      <td className="whitespace-nowrap font-mono">{slot.cn}</td>
+                      <td>{slot.subject}</td>
+                      <td className="whitespace-nowrap">{slot.section ?? "—"}</td>
+                      <td className="whitespace-nowrap">{WEEKDAY_SHORT[slot.weekday]}</td>
+                      <td className="whitespace-nowrap tabular-nums">
+                        {slot.start}–{slot.end}
+                      </td>
+                      <td className="whitespace-nowrap">{slot.roomCode}</td>
+                      <td className="whitespace-nowrap">
+                        {slot.facultyName ?? <span className="text-muted">TBA</span>}
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <span className={"badge " + (SPAN_STATUS[slot.status] ?? "badge-neutral")}>
+                          {SLOT_ACTION_LABELS[slot.status] ?? slot.status}
+                        </span>
+                      </td>
+                      <td className="min-w-[19rem] max-w-[25rem]">
+                        <ValidationBadge level={level} />
+                        {visibleNotes.length ? (
+                          <ul className="mt-1 space-y-0.5">
+                            {visibleNotes.map((note, j) => (
+                              <li key={j} className="text-[11px] leading-snug text-muted">
+                                <span className="font-semibold">{note.label}:</span> {note.message}
+                              </li>
+                            ))}
+                            {notes.length > visibleNotes.length ? (
+                              <li className="text-[11px] font-medium text-navy-2">
+                                +{notes.length - visibleNotes.length} more in the issue lists below
+                              </li>
+                            ) : null}
+                          </ul>
+                        ) : (
+                          <p className="mt-1 text-[11px] text-muted">No validation issues.</p>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
         {plan.slots.length > 500 ? (
           <p className="mt-2 text-xs text-muted">
             Showing the first 500 of {plan.slots.length} slots.
@@ -1386,33 +1624,57 @@ function PlanView({
         ) : null}
       </Section>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          className="btn btn-primary"
-          onClick={onConfirm}
-          disabled={loading || scopeChanges === 0 || unresolvedAmbiguous.length > 0}
-        >
-          {loading
-            ? reprocessOnly
-              ? "Reprocessing…"
-              : "Importing…"
-            : unresolvedAmbiguous.length > 0
-              ? `Resolve ${unresolvedAmbiguous.length} ambiguous name${
-                  unresolvedAmbiguous.length === 1 ? "" : "s"
-                } first`
-              : reprocessOnly
-                ? `Reprocess existing slots (${scopeChanges} update${
-                    scopeChanges === 1 ? "" : "s"
-                  } in ${scopeLabel})`
-                : `Confirm import (${scopeChanges} change${scopeChanges === 1 ? "" : "s"} in ${scopeLabel})`}
-        </button>
-        {scopeChanges === 0 ? (
-          <span className="text-xs text-muted">
-            {reprocessOnly
-              ? "No already-imported meeting in this scope needs an update. Uncheck reprocess to create the new slots, or choose another college or course."
-              : "Nothing to write in this scope — choose another college or course."}
-          </span>
-        ) : null}
+      <div className="rounded-lg border border-navy/20 bg-slate-50 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-2">
+            <ReadinessIcon
+              className={`mt-0.5 h-4 w-4 shrink-0 ${readinessTone}`}
+              aria-hidden="true"
+            />
+            <div>
+              <p className="text-sm font-semibold text-navy">Import readiness</p>
+              <p id="import-readiness" className="mt-0.5 text-xs text-muted">
+                {unresolvedAmbiguous.length > 0
+                  ? `Blocked — resolve ${unresolvedAmbiguous.length} ambiguous instructor name${
+                      unresolvedAmbiguous.length === 1 ? "" : "s"
+                    } in the Instructor review section first.`
+                  : scopeChanges === 0
+                    ? reprocessOnly
+                      ? "No already-imported meeting in this scope needs an update. Uncheck reprocess or choose another college or course."
+                      : "Nothing to write in this scope — choose another college or course."
+                    : `Ready — ${scopeChanges} change${scopeChanges === 1 ? "" : "s"} in ${scopeLabel} will be written only after confirmation.`}
+              </p>
+            </div>
+          </div>
+          <button
+            className="btn btn-primary"
+            onClick={onConfirm}
+            disabled={loading || scopeChanges === 0 || unresolvedAmbiguous.length > 0}
+            aria-describedby="import-readiness"
+            aria-busy={loading}
+          >
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            {loading
+              ? reprocessOnly
+                ? "Reprocessing…"
+                : "Importing…"
+              : unresolvedAmbiguous.length > 0
+                ? `Resolve ${unresolvedAmbiguous.length} ambiguous name${
+                    unresolvedAmbiguous.length === 1 ? "" : "s"
+                  } first`
+                : scopeChanges === 0
+                  ? reprocessOnly
+                    ? "Nothing to reprocess"
+                    : "No changes to import"
+                  : reprocessOnly
+                    ? `Reprocess existing slots (${scopeChanges} update${
+                        scopeChanges === 1 ? "" : "s"
+                      } in ${scopeLabel})`
+                    : `Confirm import (${scopeChanges} change${
+                        scopeChanges === 1 ? "" : "s"
+                      } in ${scopeLabel})`}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -1424,6 +1686,21 @@ const SPAN_STATUS: Record<string, string> = {
   unchanged: "badge-neutral",
   error: "badge-danger",
 };
+
+function ValidationBadge({ level }: { level: RowIssueLevel }) {
+  const config = {
+    valid: { icon: CheckCircle2, label: "Ready", className: "badge badge-success" },
+    warning: { icon: AlertTriangle, label: "Warning", className: "badge badge-warn" },
+    error: { icon: AlertCircle, label: "Error", className: "badge badge-danger" },
+  }[level];
+  const Icon = config.icon;
+  return (
+    <span className={`${config.className} gap-1`}>
+      <Icon className="h-3 w-3" aria-hidden="true" />
+      {config.label}
+    </span>
+  );
+}
 
 function Stat({
   label,
