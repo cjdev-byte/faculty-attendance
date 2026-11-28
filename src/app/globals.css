@@ -191,6 +191,12 @@ progress.loading-spinner:indeterminate {
   progress.loading-spinner:indeterminate {
     --spinner-duration: 6s;
   }
+  /* Toast appearance stays informative without motion. */
+  [data-sonner-toast],
+  [data-sonner-toaster] {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
 
 /* Native dialogs: contain scroll and provide a consistent scrim. */

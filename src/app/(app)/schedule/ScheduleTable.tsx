@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Modal } from "../Modal";
 import { deleteScheduleSlot, updateScheduleSlot, type ScheduleEditState } from "./actions";
 import { WEEKDAY_NAMES, formatTime12 } from "@/lib/dates";
@@ -93,15 +94,8 @@ export function ScheduleTable({
   emptyMessage: string;
 }) {
   const [editing, setEditing] = useState<ScheduleRowData | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ScheduleRowData | null>(null);
   const [sort, setSort] = useState<SortState>(null);
-
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
 
   const courseById = new Map(courses.map((c) => [c.id, c.label]));
   const roomById = new Map(rooms.map((r) => [r.id, r]));
@@ -250,7 +244,7 @@ export function ScheduleTable({
           onClose={() => setEditing(null)}
           onSaved={(message) => {
             setEditing(null);
-            setToast(message);
+            toast.success(message, { id: "schedule-updated" });
           }}
         />
       ) : null}
@@ -262,15 +256,9 @@ export function ScheduleTable({
           onClose={() => setDeleting(null)}
           onDeleted={(message) => {
             setDeleting(null);
-            setToast(message);
+            toast.success(message, { id: "schedule-deleted" });
           }}
         />
-      ) : null}
-
-      {toast ? (
-        <div role="status" className="no-print fixed bottom-5 right-5 z-[60] alert alert-success shadow-lg">
-          {toast}
-        </div>
       ) : null}
     </>
   );

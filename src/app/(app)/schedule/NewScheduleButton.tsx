@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { Modal } from "../Modal";
 import { createScheduleSlot, type ScheduleEditState } from "./actions";
 import { WEEKDAY_NAMES } from "@/lib/dates";
@@ -25,13 +26,6 @@ export function NewScheduleButton({
   term: Term | null;
 }) {
   const [open, setOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5000);
-    return () => clearTimeout(t);
-  }, [toast]);
 
   return (
     <>
@@ -58,15 +52,10 @@ export function NewScheduleButton({
           onClose={() => setOpen(false)}
           onSaved={(message) => {
             setOpen(false);
-            setToast(message);
+            // Fixed id prevents a duplicate toast if the action effect re-runs.
+            toast.success(message, { id: "schedule-created" });
           }}
         />
-      ) : null}
-
-      {toast ? (
-        <div role="status" className="no-print alert alert-success shadow-lg">
-          {toast}
-        </div>
       ) : null}
     </>
   );
