@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, type DragEvent } from "react";
+import { FileSpreadsheet, UploadCloud, X } from "lucide-react";
+import { toast } from "sonner";
 import { useConfirm } from "../../confirm";
+import { IconButton } from "@/components/ui";
 import type { ImportPlan, CommitResult } from "@/lib/import";
 import { WEEKDAY_SHORT } from "@/lib/dates";
 import {
@@ -48,6 +51,21 @@ type ImportHistoryEntry = {
   importedBy: string | null;
 };
 
+const ACCEPTED_FILE_EXTENSIONS = [".xlsx", ".xls"] as const;
+
+function isSupportedExcelFile(file: File) {
+  const name = file.name.toLowerCase();
+  return ACCEPTED_FILE_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
+
+function formatFileSize(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / 1024 ** index;
+  return `${value >= 10 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
+}
+
 export function ImportClient({
   defaultSchoolYear,
   defaultSemester,
@@ -63,7 +81,12 @@ export function ImportClient({
   periods: PeriodOption[];
   importHistory: ImportHistoryEntry[];
 }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const dropzoneRef = useRef<HTMLButtonElement>(null);
+  const dragDepth = useRef(0);
   const [file, setFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [schoolYear, setSchoolYear] = useState(defaultSchoolYear);
   const [semester, setSemester] = useState(defaultSemester);
   const [scopeCollege, setScopeCollege] = useState("CET");
@@ -91,11 +114,78 @@ export function ImportClient({
     setPlan(null);
     setResult(null);
     setError(null);
+    setFileError(null);
     setDuplicateImport(null);
     setTermWarning(null);
     setPreviewPeriod(null);
     setPreviewRange(null);
     setFacultyAssignments({});
+  }
+
+  function clearFileInput() {
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  function openFilePicker() {
+    setFileError(null);
+    fileInputRef.current?.click();
+  }
+
+  function chooseFile(next: File | null) {
+    if (!next) return;
+    if (!isSupportedExcelFile(next)) {
+      const message = `Unsupported file "${next.name}". Choose an Excel workbook with a .xlsx or .xls extension.`;
+      setFileError(message);
+      toast.dismiss("schedule-file-selected");
+      toast.error(message, { id: "schedule-file-error" });
+      clearFileInput();
+      return;
+    }
+    const verb = file ? "Replaced with" : "Selected";
+    setFile(next);
+    resetPreview();
+    clearFileInput();
+    toast.dismiss("schedule-file-error");
+    toast.success(`${verb} ${next.name} (${formatFileSize(next.size)}).`, {
+      id: "schedule-file-selected",
+    });
+  }
+
+  function removeFile() {
+    setFile(null);
+    resetPreview();
+    clearFileInput();
+    toast.dismiss("schedule-file-error");
+    toast.info("Schedule file removed.", { id: "schedule-file-removed" });
+    dropzoneRef.current?.focus();
+  }
+
+  function handleDragEnter(event: DragEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepth.current += 1;
+    setIsDragging(true);
+  }
+
+  function handleDragOver(event: DragEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setIsDragging(false);
+  }
+
+  function handleDrop(event: DragEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepth.current = 0;
+    setIsDragging(false);
+    chooseFile(event.dataTransfer.files?.[0] ?? null);
   }
 
   // Client-side mirror of the server validator. It gives an immediate, clear
@@ -287,15 +377,71 @@ export function ImportClient({
             Schedule Excel file (.xlsx)
           </label>
           <input
+            ref={fileInputRef}
             id="schedule-file"
             type="file"
             accept=".xlsx,.xls"
-            className="input max-w-md"
-            onChange={(e) => {
-              setFile(e.target.files?.[0] ?? null);
-              resetPreview();
-            }}
+            tabIndex={-1}
+            className="visually-hidden"
+            aria-invalid={fileError ? true : undefined}
+            aria-describedby={`schedule-file-hint${fileError ? " schedule-file-error" : ""}`}
+            onChange={(e) => chooseFile(e.target.files?.[0] ?? null)}
           />
+          <button
+            ref={dropzoneRef}
+            type="button"
+            onClick={openFilePicker}
+            onDragEnter={handleDragEnter}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            className={`flex min-h-32 w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)] ${
+              isDragging
+                ? "border-navy-2 bg-slate-100"
+                : "border-line bg-slate-50 hover:border-navy-2 hover:bg-slate-100"
+            }`}
+          >
+            <UploadCloud
+              className={`h-7 w-7 shrink-0 ${isDragging ? "text-navy-2" : "text-navy"}`}
+              aria-hidden="true"
+            />
+            <span className="text-sm font-medium text-navy">
+              {isDragging ? "Drop the workbook to select it" : "Drop your schedule workbook here"}
+            </span>
+            <span id="schedule-file-hint" className="text-xs text-muted">
+              or click to browse · supported: .xlsx, .xls
+            </span>
+          </button>
+          {file ? (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-white px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <FileSpreadsheet className="h-5 w-5 shrink-0 text-navy-2" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="break-all text-sm font-medium text-navy">{file.name}</p>
+                  <p className="text-xs text-muted">
+                    {formatFileSize(file.size)} · Ready to preview
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button type="button" className="btn btn-sm" onClick={openFilePicker}>
+                  Replace file
+                </button>
+                <IconButton
+                  icon={X}
+                  label={`Remove ${file.name}`}
+                  tooltip="Remove selected file"
+                  variant="ghost"
+                  onClick={removeFile}
+                />
+              </div>
+            </div>
+          ) : null}
+          {fileError ? (
+            <p id="schedule-file-error" role="alert" className="mt-2 text-xs font-medium text-red-700">
+              {fileError}
+            </p>
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-end gap-4 border-t border-line pt-4">
