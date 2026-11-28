@@ -68,7 +68,10 @@ export function FormValidation() {
         el.setAttribute("aria-invalid", "true");
         linkError(el, true);
         flagged.add(el);
-      } else if (flagged.has(el) || el.getAttribute("aria-invalid") !== "true") {
+      } else if (
+        flagged.has(el) ||
+        (el.hasAttribute("aria-invalid") && el.getAttribute("aria-invalid") !== "true")
+      ) {
         el.setAttribute("aria-invalid", "false");
         linkError(el, false);
         flagged.delete(el);
@@ -107,7 +110,8 @@ export function FormValidation() {
     document.addEventListener("reset", onReset, true);
 
     // Newly rendered fields (for example after a client-side navigation or a
-    // dialog opens) start at aria-invalid="false" too.
+    // dialog opens) are checked, but fields without an authored aria-invalid
+    // attribute are left alone so server HTML and client hydration agree.
     const observer = new MutationObserver((mutations) => {
       for (const m of mutations) {
         m.addedNodes.forEach((node) => {

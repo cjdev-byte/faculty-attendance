@@ -1,5 +1,7 @@
 "use client";
 
+import { Printer } from "lucide-react";
+
 // Print actions. The default variant is the fixed, slightly translucent action
 // bar used on long print previews: it stays reachable, is hidden while printing,
 // and the page reserves bottom padding so it never covers the last row.
@@ -21,9 +23,7 @@ export function PrintButton({
       className="btn btn-primary"
       onClick={() => window.print()}
     >
-      <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden>
-        <path d="M6 2.75A.75.75 0 016.75 2h6.5a.75.75 0 01.75.75V5h1.25A2.25 2.25 0 0117.5 7.25v5A2.25 2.25 0 0115.25 14H15v2.25a.75.75 0 01-.75.75h-8.5a.75.75 0 01-.75-.75V14h-.25A2.25 2.25 0 012.5 11.75v-5A2.25 2.25 0 014.75 5H6V2.75zM7.5 5h5V3.5h-5V5zm-.25 4.5a.75.75 0 000 1.5h5.5a.75.75 0 000-1.5h-5.5zM7 13.25v2.25h6v-3.5H7v1.25z" />
-      </svg>
+      <Printer className="h-4 w-4" aria-hidden />
       <span>{label}</span>
     </button>
   );

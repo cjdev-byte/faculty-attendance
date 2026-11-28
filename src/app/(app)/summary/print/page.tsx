@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ArrowLeft, UsersRound } from "lucide-react";
 import { requirePermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getSettings } from "@/lib/settings";
@@ -134,11 +135,13 @@ export default async function SummaryPrintPage({
     <div className="space-y-4">
       <div className="no-print flex flex-wrap items-center justify-between gap-2">
         <Link href={backHref} className="btn">
+          <ArrowLeft className="h-4 w-4" aria-hidden />
           Back to summary
         </Link>
         <div className="flex flex-wrap gap-2">
           {selectedFaculty ? (
             <Link href={allPrintHref} className="btn" title="Print every faculty member in this range">
+              <UsersRound className="h-4 w-4" aria-hidden />
               Print all
             </Link>
           ) : null}

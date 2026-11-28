@@ -1,4 +1,18 @@
 import Link from "next/link";
+import {
+  ArrowLeft,
+  CalendarRange,
+  CheckCheck,
+  Clock3,
+  FileSpreadsheet,
+  Inbox,
+  ListFilter,
+  Printer,
+  Search,
+  TrendingUp,
+  UserRoundX,
+  UsersRound,
+} from "lucide-react";
 import { requirePermission, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getCourses } from "@/lib/data";
@@ -10,6 +24,9 @@ import { resolveSummaryRange } from "@/lib/summary-range";
 import { formatISODate, todayUtc } from "@/lib/dates";
 import { getActiveTerm, listTerms, parseTerm, isValidTerm } from "@/lib/terms";
 import { getAcademicPeriod, periodRangeWarning } from "@/lib/academic-period";
+import { buildAttendanceTrend, encodedAttendanceRate } from "@/lib/attendance-overview";
+import { AttendanceStatCard } from "@/components/attendance/AttendanceStatCard";
+import { AttendanceCharts } from "@/components/attendance/AttendanceCharts";
 import { ScrollArea } from "../ScrollArea";
 import { CollegeCourseFilter } from "../CollegeCourseFilter";
 import { PersistForm } from "../PersistForm";
@@ -145,6 +162,31 @@ export default async function SummaryPage({
     Number.isInteger(facultyFilterId) && facultyFilterId > 0
       ? summary.faculty.find((f) => f.facultyId === facultyFilterId) ?? null
       : null;
+
+  // Charts read the same buildSummary result as the cards and table. The
+  // individual view narrows the data; everything else stays untouched.
+  const distribution = selectedFaculty
+    ? {
+        presentHours: selectedFaculty.presentHours,
+        absentHours: selectedFaculty.absentHours,
+        unencodedHours: selectedFaculty.unencodedHours,
+      }
+    : {
+        presentHours: summary.totals.presentHours,
+        absentHours: summary.totals.absentHours,
+        unencodedHours: summary.totals.unencodedHours,
+      };
+  const encodedHours = distribution.presentHours + distribution.absentHours;
+  const attendanceRate = encodedAttendanceRate(
+    distribution.presentHours,
+    distribution.absentHours,
+  );
+  const trend = buildAttendanceTrend(
+    selectedFaculty
+      ? selectedFaculty.daily
+      : summary.faculty.flatMap((faculty) => faculty.daily),
+  );
+
   const individualPrintHref = selectedFaculty
     ? `/summary/print?${new URLSearchParams({
         ...Object.fromEntries(qs),
@@ -162,10 +204,20 @@ export default async function SummaryPage({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
           <h1 className="page-title">Attendance Summary</h1>
           <p className="page-subtitle">{range.header}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1 text-xs font-medium text-navy">
+              <CalendarRange className="h-3.5 w-3.5" aria-hidden />
+              {formatISODate(range.start)} to {formatISODate(range.end)}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1 text-xs text-muted">
+              <UsersRound className="h-3.5 w-3.5" aria-hidden />
+              {scopeLabel}
+            </span>
+          </div>
           {selectedFaculty ? (
             <p className="page-subtitle">
               Individual summary · {selectedFaculty.name}
@@ -173,42 +225,40 @@ export default async function SummaryPage({
             </p>
           ) : null}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <section aria-label="Summary report actions" className="flex flex-wrap gap-2">
           {canPrint ? (
             <Link
               href={`/summary/print?${qs.toString()}`}
-              className="btn"
+              className="btn btn-sm"
               title="Print every faculty member in this range"
             >
-              <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden>
-                <path d="M6 2.75A.75.75 0 016.75 2h6.5a.75.75 0 01.75.75V5h1.25A2.25 2.25 0 0117.5 7.25v5A2.25 2.25 0 0115.25 14H15v2.25a.75.75 0 01-.75.75h-8.5a.75.75 0 01-.75-.75V14h-.25A2.25 2.25 0 012.5 11.75v-5A2.25 2.25 0 014.75 5H6V2.75zM7.5 5h5V3.5h-5V5zm-.25 4.5a.75.75 0 000 1.5h5.5a.75.75 0 000-1.5h-5.5zM7 13.25v2.25h6v-3.5H7v1.25z" />
-              </svg>
+              <Printer className="h-4 w-4" aria-hidden />
               Print all
             </Link>
           ) : null}
           {canPrint && selectedFaculty && individualPrintHref ? (
             <Link
               href={individualPrintHref}
-              className="btn"
+              className="btn btn-sm"
               title={`Print ${selectedFaculty.name} only`}
             >
-              <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden>
-                <path d="M6 2.75A.75.75 0 016.75 2h6.5a.75.75 0 01.75.75V5h1.25A2.25 2.25 0 0117.5 7.25v5A2.25 2.25 0 0115.25 14H15v2.25a.75.75 0 01-.75.75h-8.5a.75.75 0 01-.75-.75V14h-.25A2.25 2.25 0 012.5 11.75v-5A2.25 2.25 0 014.75 5H6V2.75zM7.5 5h5V3.5h-5V5zm-.25 4.5a.75.75 0 000 1.5h5.5a.75.75 0 000-1.5h-5.5zM7 13.25v2.25h6v-3.5H7v1.25z" />
-              </svg>
+              <Printer className="h-4 w-4" aria-hidden />
               Print this faculty
             </Link>
           ) : null}
           {selectedFaculty ? (
-            <Link href={showAllHref} className="btn">
+            <Link href={showAllHref} className="btn btn-sm">
+              <ArrowLeft className="h-4 w-4" aria-hidden />
               Show all faculty
             </Link>
           ) : null}
           {hasPermission(user, PERMISSIONS.SUMMARY_EXPORT) && (
-            <a href={`/api/summary/export?${qs.toString()}`} className="btn btn-primary">
+            <a href={`/api/summary/export?${qs.toString()}`} className="btn btn-sm btn-primary">
+              <FileSpreadsheet className="h-4 w-4" aria-hidden />
               Export to Excel
             </a>
           )}
-        </div>
+        </section>
       </div>
 
       {selectedTerm ? (
@@ -228,57 +278,69 @@ export default async function SummaryPage({
         </div>
       ) : null}
 
-      <PersistForm storageKey="fa:filter:summary" className="card flex flex-wrap items-end gap-4">
-        <SummaryRangePicker
-          mode={range.mode}
-          month={range.month}
-          start={formatISODate(range.start)}
-          end={formatISODate(range.end)}
-        />
-        <div>
-          <label className="label" htmlFor="year">
-            Academic year
-          </label>
-          <select id="year" name="year" defaultValue={selectedYear} className="input">
-            {years.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-            <option value="all">All years</option>
-          </select>
+      <PersistForm storageKey="fa:filter:summary" className="card space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+          <div className="flex items-center gap-2">
+            <ListFilter className="h-4 w-4 text-navy" aria-hidden />
+            <h2 className="section-title">Filters</h2>
+          </div>
+          <p className="text-xs text-muted">
+            Applied to the cards, charts, table, print view, and export.
+          </p>
         </div>
-        <div>
-          <label className="label" htmlFor="sem">
-            Semester
-          </label>
-          <select id="sem" name="sem" defaultValue={selectedSem} className="input">
-            <option value="1st Semester">1st Semester</option>
-            <option value="2nd Semester">2nd Semester</option>
-            <option value="Summer">Summer</option>
-            <option value="all">All semesters</option>
-          </select>
-        </div>
-        <CollegeCourseFilter
-          colleges={collegeOptions.colleges}
-          unassigned={collegeOptions.unassigned}
-          college={scope.college ?? ""}
-          program={scope.program ?? ""}
-          idPrefix="summary"
-        />
-        <input type="hidden" name="department" value={department} />
-        <div className="min-w-56 flex-1">
-          <label className="label" htmlFor="q">
-            Find faculty
-          </label>
-          <input
-            id="q"
-            type="search"
-            name="q"
-            defaultValue={params.q ?? ""}
-            placeholder="Search faculty name..."
-            className="input"
+        <div className="flex flex-wrap items-end gap-4">
+          <SummaryRangePicker
+            mode={range.mode}
+            month={range.month}
+            start={formatISODate(range.start)}
+            end={formatISODate(range.end)}
           />
+          <div>
+            <label className="label" htmlFor="year">
+              Academic year
+            </label>
+            <select id="year" name="year" defaultValue={selectedYear} className="input">
+              {years.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+              <option value="all">All years</option>
+            </select>
+          </div>
+          <div>
+            <label className="label" htmlFor="sem">
+              Semester
+            </label>
+            <select id="sem" name="sem" defaultValue={selectedSem} className="input">
+              <option value="1st Semester">1st Semester</option>
+              <option value="2nd Semester">2nd Semester</option>
+              <option value="Summer">Summer</option>
+              <option value="all">All semesters</option>
+            </select>
+          </div>
+          <CollegeCourseFilter
+            colleges={collegeOptions.colleges}
+            unassigned={collegeOptions.unassigned}
+            college={scope.college ?? ""}
+            program={scope.program ?? ""}
+            idPrefix="summary"
+          />
+          <input type="hidden" name="department" value={department} />
+          <div className="min-w-56 flex-1">
+            <label className="label flex items-center gap-1.5" htmlFor="q">
+              <Search className="h-3.5 w-3.5" aria-hidden />
+              Find faculty
+            </label>
+            <input
+              id="q"
+              type="search"
+              name="q"
+              defaultValue={params.q ?? ""}
+              placeholder="Search faculty name..."
+              className="input"
+            />
+          </div>
         </div>
       </PersistForm>
 
@@ -308,38 +370,94 @@ export default async function SummaryPage({
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        <Stat label="Faculty" value={summary.totals.facultyCount} />
-        <Stat label="Encoded scheduled hours" value={summary.totals.scheduledHours} />
-        <Stat label="Present hours" value={summary.totals.presentHours} tone="green" />
-        <Stat label="Absent hours" value={summary.totals.absentHours} tone="red" />
-        <Stat label="Not yet encoded" value={summary.totals.unencodedHours} />
-      </div>
+      <section aria-labelledby="summary-overview-heading">
+        <h2 id="summary-overview-heading" className="section-title mb-3">
+          Overview
+        </h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <AttendanceStatCard
+            label="Faculty"
+            value={selectedFaculty ? 1 : summary.totals.facultyCount}
+            detail={selectedFaculty ? "Individual view" : "In this summary scope"}
+            icon={UsersRound}
+          />
+          <AttendanceStatCard
+            label="Encoded hours"
+            value={selectedFaculty ? selectedFaculty.encodedScheduledHours : summary.totals.scheduledHours}
+            detail="Present or absent"
+            icon={CalendarRange}
+          />
+          <AttendanceStatCard
+            label="Present hours"
+            value={distribution.presentHours}
+            icon={CheckCheck}
+            tone="green"
+          />
+          <AttendanceStatCard
+            label="Absent hours"
+            value={distribution.absentHours}
+            icon={UserRoundX}
+            tone="red"
+          />
+          <AttendanceStatCard
+            label="Not encoded"
+            value={distribution.unencodedHours}
+            detail="Excluded from absences"
+            icon={Clock3}
+            tone="neutral"
+          />
+          <AttendanceStatCard
+            label="Attendance rate"
+            value={attendanceRate === null ? "—" : `${attendanceRate}%`}
+            detail={`${encodedHours} encoded hour${encodedHours === 1 ? "" : "s"}`}
+            icon={TrendingUp}
+          />
+        </div>
+      </section>
+
+      <AttendanceCharts distribution={distribution} trend={trend} />
 
       {selectedFaculty ? (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-xl border-2 border-red-200 bg-red-50 p-5 sm:col-span-1">
-              <p className="text-xs font-semibold uppercase tracking-wide text-red-700">
-                Total absent
-              </p>
-              <p className="mt-1 text-4xl font-extrabold leading-none text-red-700">
-                {selectedFaculty.absentHours}
-                <span className="ml-1 text-base font-semibold">hrs</span>
-              </p>
-              <p className="mt-2 text-xs text-red-800">
-                {selectedFaculty.absentDays} day{selectedFaculty.absentDays === 1 ? "" : "s"}{" "}
-                classified absent. Only explicitly marked absences are counted.
-              </p>
-            </div>
-            <div className="grid grid-cols-2 gap-3 sm:col-span-2 sm:grid-cols-3">
-              <Stat label="Present hours" value={selectedFaculty.presentHours} tone="green" />
-              <Stat label="Present days" value={selectedFaculty.presentDays} />
-              <Stat label="Partial days" value={selectedFaculty.partialDays} />
-              <Stat label="Absent days" value={selectedFaculty.absentDays} tone="red" />
-              <Stat label="Scheduled hours" value={selectedFaculty.encodedScheduledHours} />
-              <Stat label="Not yet encoded" value={selectedFaculty.unencodedHours} />
-            </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <AttendanceStatCard
+              className="sm:col-span-2"
+              label="Total absent"
+              value={`${selectedFaculty.absentHours} hrs`}
+              detail={`${selectedFaculty.absentDays} day${selectedFaculty.absentDays === 1 ? "" : "s"} classified absent`}
+              icon={UserRoundX}
+              tone="red"
+            />
+            <AttendanceStatCard
+              label="Present hours"
+              value={selectedFaculty.presentHours}
+              icon={CheckCheck}
+              tone="green"
+            />
+            <AttendanceStatCard
+              label="Present days"
+              value={selectedFaculty.presentDays}
+              icon={CheckCheck}
+            />
+            <AttendanceStatCard
+              label="Partial days"
+              value={selectedFaculty.partialDays}
+              icon={Clock3}
+              tone="neutral"
+            />
+            <AttendanceStatCard
+              label="Absent days"
+              value={selectedFaculty.absentDays}
+              icon={UserRoundX}
+              tone="red"
+            />
+            <AttendanceStatCard
+              label="Not encoded"
+              value={selectedFaculty.unencodedHours}
+              detail="Excluded from absences"
+              icon={Clock3}
+              tone="neutral"
+            />
           </div>
 
           <div className="card">
@@ -361,10 +479,10 @@ export default async function SummaryPage({
                   <tr>
                     <th scope="col">Date</th>
                     <th scope="col">Program</th>
-                    <th scope="col">Scheduled hrs</th>
-                    <th scope="col">Present hrs</th>
-                    <th scope="col">Absent hrs</th>
-                    <th scope="col">Not encoded</th>
+                    <th scope="col" className="text-right">Scheduled hrs</th>
+                    <th scope="col" className="text-right">Present hrs</th>
+                    <th scope="col" className="text-right">Absent hrs</th>
+                    <th scope="col" className="text-right">Not encoded</th>
                     <th scope="col">Status</th>
                   </tr>
                 </thead>
@@ -373,10 +491,10 @@ export default async function SummaryPage({
                     <tr key={`${row.date}-${row.course}`}>
                       <td className="whitespace-nowrap">{row.date}</td>
                       <td>{row.course}</td>
-                      <td className="text-center">{row.scheduledHours}</td>
-                      <td className="text-center text-green-700">{row.presentHours}</td>
-                      <td className="text-center text-red-700">{row.absentHours}</td>
-                      <td className="text-center text-muted">{row.unencodedHours}</td>
+                      <td className="text-right">{row.scheduledHours}</td>
+                      <td className="text-right text-green-700">{row.presentHours}</td>
+                      <td className="text-right text-red-700">{row.absentHours}</td>
+                      <td className="text-right text-muted">{row.unencodedHours}</td>
                       <td>
                         {row.encoded ? (
                           <span className="badge badge-success">Encoded</span>
@@ -390,8 +508,15 @@ export default async function SummaryPage({
                   ))}
                   {selectedFaculty.daily.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="text-center text-muted">
-                        No attendance records exist for this faculty member in the selected range.
+                      <td colSpan={7} className="py-8 text-center">
+                        <div className="mx-auto flex max-w-sm flex-col items-center gap-1 text-muted">
+                          <Inbox className="h-5 w-5" aria-hidden />
+                          <span className="font-medium text-ink">No daily records</span>
+                          <span className="text-xs">
+                            No attendance records exist for this faculty member in the selected
+                            range.
+                          </span>
+                        </div>
                       </td>
                     </tr>
                   ) : null}
@@ -414,86 +539,106 @@ export default async function SummaryPage({
           ) : null}
         </div>
       ) : (
-        <ScrollArea className="card" label="Attendance summary">
-          <table className="data-table">
-            <caption className="visually-hidden">Faculty attendance summary</caption>
-            <thead>
-              <tr>
-                <th scope="col">Faculty</th>
-                <th scope="col">Department</th>
-                <th scope="col">Scheduled hrs</th>
-                <th scope="col">Present hrs</th>
-                <th scope="col">Absent hrs</th>
-                <th scope="col">Not encoded</th>
-                <th scope="col">Present days</th>
-                <th scope="col">Absent days</th>
-                <th scope="col">Partial days</th>
-                <th scope="col" className="text-right">
-                  Print
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {shownFaculty.map((f) => (
-                <tr key={f.facultyId}>
-                  <td className="whitespace-nowrap font-medium">
-                    <Link
-                      href={`/summary?${new URLSearchParams({
-                        ...Object.fromEntries(qs),
-                        faculty: String(f.facultyId),
-                      }).toString()}`}
-                      className="text-navy underline-offset-2 hover:underline"
-                      title={`Open the individual summary for ${f.name}`}
+        <section className="card" aria-labelledby="faculty-summary-heading">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 id="faculty-summary-heading" className="section-title">
+                Faculty attendance
+              </h2>
+              <p className="mt-0.5 text-xs text-muted">
+                {shownFaculty.length} of {summary.faculty.length} faculty shown · scroll horizontally
+                to compare every column
+              </p>
+            </div>
+          </div>
+          <ScrollArea label="Faculty attendance summary table">
+            <table className="data-table min-w-[72rem]">
+              <caption className="visually-hidden">Faculty attendance summary</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Faculty</th>
+                  <th scope="col">Department</th>
+                  <th scope="col" className="text-right">Scheduled hrs</th>
+                  <th scope="col" className="text-right">Present hrs</th>
+                  <th scope="col" className="text-right">Absent hrs</th>
+                  <th scope="col" className="text-right">Not encoded</th>
+                  <th scope="col" className="text-right">Present days</th>
+                  <th scope="col" className="text-right">Absent days</th>
+                  <th scope="col" className="text-right">Partial days</th>
+                  <th scope="col" className="text-right">
+                    Print
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {shownFaculty.map((f) => (
+                  <tr key={f.facultyId}>
+                    <th
+                      scope="row"
+                      className="whitespace-nowrap text-left text-sm font-medium normal-case tracking-normal text-navy"
                     >
-                      {f.name}
-                    </Link>
-                  </td>
-                  <td className="whitespace-nowrap text-xs text-muted">
-                    {f.department ?? "No department"}
-                  </td>
-                  <td className="text-center">{f.encodedScheduledHours}</td>
-                  <td className="text-center text-green-700">{f.presentHours}</td>
-                  <td className="text-center text-red-700">{f.absentHours}</td>
-                  <td className="text-center text-muted">{f.unencodedHours}</td>
-                  <td className="text-center">{f.presentDays}</td>
-                  <td className="text-center">{f.absentDays}</td>
-                  <td className="text-center">{f.partialDays}</td>
-                  <td className="text-right">
-                    {canPrint ? (
                       <Link
-                        href={`/summary/print?${new URLSearchParams({
+                        href={`/summary?${new URLSearchParams({
                           ...Object.fromEntries(qs),
                           faculty: String(f.facultyId),
-                          autoprint: "1",
                         }).toString()}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-navy hover:bg-slate-100"
-                        title={`Print the individual summary for ${f.name}`}
-                        aria-label={`Print the individual summary for ${f.name}`}
+                        className="text-navy underline-offset-2 hover:underline"
+                        title={`Open the individual summary for ${f.name}`}
                       >
-                        <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor" aria-hidden>
-                          <path d="M6 2.75A.75.75 0 016.75 2h6.5a.75.75 0 01.75.75V5h1.25A2.25 2.25 0 0117.5 7.25v5A2.25 2.25 0 0115.25 14H15v2.25a.75.75 0 01-.75.75h-8.5a.75.75 0 01-.75-.75V14h-.25A2.25 2.25 0 012.5 11.75v-5A2.25 2.25 0 014.75 5H6V2.75zM7.5 5h5V3.5h-5V5zm-.25 4.5a.75.75 0 000 1.5h5.5a.75.75 0 000-1.5h-5.5zM7 13.25v2.25h6v-3.5H7v1.25z" />
-                        </svg>
+                        {f.name}
                       </Link>
-                    ) : null}
-                  </td>
-                </tr>
-              ))}
-              {shownFaculty.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="text-center text-muted">
-                    {q
-                      ? "No faculty match your search."
-                      : department && departmentFacultyCount === 0
-                        ? department === "unassigned"
-                          ? "Every registered faculty member already has a department, so there is nobody in this scope."
-                          : `No registered faculty belong to ${department} yet. Assign departments on Master Data before summarizing it.`
-                        : "No attendance records exist within the selected range."}
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </ScrollArea>
+                    </th>
+                    <td className="whitespace-nowrap text-xs text-muted">
+                      {f.department ?? "No department"}
+                    </td>
+                    <td className="text-right">{f.encodedScheduledHours}</td>
+                    <td className="text-right text-green-700">{f.presentHours}</td>
+                    <td className="text-right text-red-700">{f.absentHours}</td>
+                    <td className="text-right text-muted">{f.unencodedHours}</td>
+                    <td className="text-right">{f.presentDays}</td>
+                    <td className="text-right">{f.absentDays}</td>
+                    <td className="text-right">{f.partialDays}</td>
+                    <td className="text-right">
+                      {canPrint ? (
+                        <Link
+                          href={`/summary/print?${new URLSearchParams({
+                            ...Object.fromEntries(qs),
+                            faculty: String(f.facultyId),
+                            autoprint: "1",
+                          }).toString()}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-navy hover:bg-slate-100"
+                          title={`Print the individual summary for ${f.name}`}
+                          aria-label={`Print the individual summary for ${f.name}`}
+                        >
+                          <Printer className="h-4 w-4" aria-hidden />
+                        </Link>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+                {shownFaculty.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="py-8 text-center">
+                      <div className="mx-auto flex max-w-md flex-col items-center gap-1 text-muted">
+                        <Inbox className="h-5 w-5" aria-hidden />
+                        <span className="font-medium text-ink">No faculty to show</span>
+                        <span className="text-xs">
+                          {q
+                            ? "No faculty match your search."
+                            : department && departmentFacultyCount === 0
+                              ? department === "unassigned"
+                                ? "Every registered faculty member already has a department, so there is nobody in this scope."
+                                : `No registered faculty belong to ${department} yet. Assign departments on Master Data before summarizing it.`
+                              : "No attendance records exist within the selected range."}
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </ScrollArea>
+        </section>
       )}
 
       {params.faculty && !selectedFaculty ? (
@@ -517,25 +662,6 @@ export default async function SummaryPage({
           </ul>
         </div>
       ) : null}
-    </div>
-  );
-}
-
-function Stat({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: number;
-  tone?: "green" | "red";
-}) {
-  const toneClass =
-    tone === "green" ? "text-green-700" : tone === "red" ? "text-red-700" : "text-navy";
-  return (
-    <div className="card">
-      <p className="text-xs uppercase tracking-wide text-muted">{label}</p>
-      <p className={"mt-1 text-2xl font-bold " + toneClass}>{value}</p>
     </div>
   );
 }
