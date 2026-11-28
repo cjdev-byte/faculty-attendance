@@ -9,6 +9,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { Search, UserRound } from "lucide-react";
 import { ScrollArea } from "../../ScrollArea";
 import { useConfirm } from "../../confirm";
 import {
@@ -17,6 +18,11 @@ import {
   type AttendanceDraftPayload,
   type AttendanceStatus,
 } from "@/lib/attendance-status";
+import {
+  findFacultyMatches,
+  matchText,
+  type FacultyOption,
+} from "@/lib/faculty-search";
 
 export type EncodeCell = {
   key: string;
@@ -36,7 +42,12 @@ export type EncodeRow = {
   cells: (EncodeCell | null)[];
 };
 
-export type EncodeColumn = { facultyId: number; label: string };
+export type EncodeColumn = {
+  facultyId: number;
+  label: string;
+  fullName: string;
+  surname: string;
+};
 
 type CellValue = { status: AttendanceStatus; reason: string; roomOverride: string };
 
@@ -117,14 +128,22 @@ export function EncodeClient({
   // transient (never saved) and is cleared after a bulk action or a save.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const lastSelected = useRef<{ col: number; row: number } | null>(null);
-  // Ctrl + W arms a column-drag selection. Dragging across faculty columns adds
-  // every scheduled hour in each touched column, and never expands to other
-  // columns or infers consecutive runs.
-  const columnDragArmed = useRef(false);
-  const columnDrag = useRef<{ active: boolean; columns: Set<number> } | null>(null);
+  // Shift + pointer drag selects the consecutive faculty columns the pointer
+  // crosses. It starts only from a non-interactive cell/header, so controls in
+  // the matrix (checkboxes, selects, inputs) keep their normal behaviour.
+  const shiftDrag = useRef<{ startCol: number; lastCol: number } | null>(null);
   const suppressCheckClick = useRef(false);
-  const [columnDragArmedLabel, setColumnDragArmedLabel] = useState(false);
-  const [columnDragging, setColumnDragging] = useState(false);
+  const [shiftDragging, setShiftDragging] = useState(false);
+
+  // Faculty picker: suggestions come from the actual columns loaded for this
+  // page. The rendered header is kept by faculty ID so selection can scroll the
+  // real scroll container instead of guessing a pixel offset.
+  const [focusedFacultyId, setFocusedFacultyId] = useState<number | null>(null);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [activeSuggestion, setActiveSuggestion] = useState(-1);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+  const columnHeaders = useRef(new Map<number, HTMLTableCellElement>());
+  const suggestionListId = useId();
 
   // Autosave working state as a private draft. This never writes attendance.
   useEffect(() => {
@@ -179,43 +198,25 @@ export function EncodeClient({
   }, [dirty]);
 
   useEffect(() => {
-    function isColumnDragKey(event: KeyboardEvent) {
-      return (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "w";
-    }
-    function arm(event: KeyboardEvent) {
-      if (!isColumnDragKey(event)) return;
-      event.preventDefault();
-      columnDragArmed.current = true;
-      setColumnDragArmedLabel(true);
-    }
-    function disarm(event: KeyboardEvent) {
-      if (
-        event.key === "Control" ||
-        event.key === "Meta" ||
-        event.key.toLowerCase() === "w"
-      ) {
-        columnDragArmed.current = false;
-        setColumnDragArmedLabel(false);
-      }
+    function finishDrag() {
+      if (!shiftDrag.current) return;
+      shiftDrag.current = null;
+      setShiftDragging(false);
+      // Let the click that follows pointerup consume the suppression before it
+      // is cleared, so a drag can never toggle a checkbox underneath it.
+      window.setTimeout(() => {
+        suppressCheckClick.current = false;
+      }, 0);
     }
     function reset() {
-      columnDragArmed.current = false;
-      columnDrag.current = null;
-      setColumnDragArmedLabel(false);
-      setColumnDragging(false);
+      shiftDrag.current = null;
+      suppressCheckClick.current = false;
+      setShiftDragging(false);
     }
-    function finishDrag() {
-      columnDrag.current = null;
-      setColumnDragging(false);
-    }
-    window.addEventListener("keydown", arm);
-    window.addEventListener("keyup", disarm);
     window.addEventListener("blur", reset);
     window.addEventListener("pointerup", finishDrag);
     window.addEventListener("pointercancel", finishDrag);
     return () => {
-      window.removeEventListener("keydown", arm);
-      window.removeEventListener("keyup", disarm);
       window.removeEventListener("blur", reset);
       window.removeEventListener("pointerup", finishDrag);
       window.removeEventListener("pointercancel", finishDrag);
@@ -253,11 +254,32 @@ export function EncodeClient({
     const set = new Set<number>();
     if (!trimmedQuery) return set;
     columns.forEach((col, index) => {
-      if (col.label.toLowerCase().includes(trimmedQuery)) set.add(index);
+      if (
+        col.label.toLowerCase().includes(trimmedQuery) ||
+        col.fullName.toLowerCase().includes(trimmedQuery) ||
+        col.surname.toLowerCase().includes(trimmedQuery)
+      ) {
+        set.add(index);
+      }
     });
     return set;
   }, [columns, trimmedQuery]);
   const filtering = trimmedQuery.length > 0;
+
+  const facultyOptions = useMemo<FacultyOption[]>(
+    () =>
+      columns.map((col) => ({
+        facultyId: col.facultyId,
+        label: col.label,
+        fullName: col.fullName,
+        surname: col.surname,
+      })),
+    [columns],
+  );
+  const suggestions = useMemo(
+    () => findFacultyMatches(facultyOptions, query, 6),
+    [facultyOptions, query],
+  );
   // A column is highlighted as soon as any of its hourly entries is selected.
   const selectedColumns = useMemo(() => {
     const columnsWithSelection = new Set<number>();
@@ -293,7 +315,80 @@ export function EncodeClient({
   function setQueryValue(value: string) {
     setQuery(value);
     setTouched(true);
+    setFocusedFacultyId(null);
   }
+
+  function handleSearchChange(value: string) {
+    setQueryValue(value);
+    setSuggestionsOpen(true);
+    setActiveSuggestion(-1);
+  }
+
+  function moveSuggestion(delta: 1 | -1) {
+    if (suggestions.length === 0) return;
+    const next =
+      activeSuggestion === -1
+        ? delta === 1
+          ? 0
+          : suggestions.length - 1
+        : (activeSuggestion + delta + suggestions.length) % suggestions.length;
+    setActiveSuggestion(next);
+    const option = document.getElementById(`${suggestionListId}-option-${next}`);
+    const list = option?.parentElement;
+    if (!option || !list) return;
+    const optionRect = option.getBoundingClientRect();
+    const listRect = list.getBoundingClientRect();
+    if (optionRect.top < listRect.top) list.scrollTop -= listRect.top - optionRect.top;
+    else if (optionRect.bottom > listRect.bottom) {
+      list.scrollTop += optionRect.bottom - listRect.bottom;
+    }
+  }
+
+  function scrollFacultyIntoView(facultyId: number) {
+    const header = columnHeaders.current.get(facultyId);
+    const region = header?.closest<HTMLElement>('[role="region"]');
+    if (!header || !region) return;
+
+    const headerRect = header.getBoundingClientRect();
+    const regionRect = region.getBoundingClientRect();
+    const stickyCell = region.querySelector<HTMLElement>("th.sticky, td.sticky");
+    const stickyWidth = stickyCell?.getBoundingClientRect().width ?? 0;
+    const leftEdge = regionRect.left + stickyWidth + 12;
+    const rightEdge = regionRect.right - 12;
+    if (headerRect.left >= leftEdge && headerRect.right <= rightEdge) return;
+
+    const delta =
+      headerRect.width > rightEdge - leftEdge || headerRect.left < leftEdge
+        ? headerRect.left - leftEdge
+        : headerRect.right - rightEdge;
+    region.scrollBy({ left: delta, behavior: "smooth" });
+  }
+
+  function chooseFaculty(index: number) {
+    const match = suggestions[index];
+    if (!match) return;
+    const displayName = match.fullName || match.label;
+    setQuery(displayName);
+    setTouched(true);
+    setFocusedFacultyId(match.facultyId);
+    setSuggestionsOpen(false);
+    setActiveSuggestion(-1);
+    window.requestAnimationFrame(() => scrollFacultyIntoView(match.facultyId));
+  }
+
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setSuggestionsOpen(false);
+        setActiveSuggestion(-1);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
 
   // Change one hour's status. Marking Absent seeds the documented default reason
   // ("On Leave") so the saved value is real; switching back to Present or
@@ -351,52 +446,64 @@ export function EncodeClient({
     lastSelected.current = null;
   }
 
-  function selectColumn(colIndex: number) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      for (const row of rows) {
-        const cell = row.cells[colIndex];
-        if (cell) next.add(cell.key);
+  function selectColumnRange(from: number, to: number) {
+    const first = Math.min(from, to);
+    const last = Math.max(from, to);
+    setSelected((previous) => {
+      const next = new Set(previous);
+      for (let col = first; col <= last; col++) {
+        for (const row of rows) {
+          const cell = row.cells[col];
+          if (cell) next.add(cell.key);
+        }
       }
       return next;
     });
     lastSelected.current = null;
   }
 
-  function beginColumnDrag(event: ReactPointerEvent, colIndex: number) {
-    if (event.button !== 0) return;
-    if (!columnDragArmed.current || locked) {
+  function beginShiftDrag(event: ReactPointerEvent, colIndex: number) {
+    const target = event.target;
+    const onControl =
+      target instanceof Element &&
+      !!target.closest("input, select, button, textarea, a, label, [contenteditable]");
+    if (event.button !== 0 || !event.shiftKey || locked || onControl) {
       suppressCheckClick.current = false;
       return;
     }
-    // Stop native text selection and the checkbox click that follows pointerdown.
+    // Stop text selection and the ScrollArea's own drag-to-pan handler. Normal
+    // (unmodified) pointer interactions still bubble and scroll as before.
     event.preventDefault();
+    event.stopPropagation();
     suppressCheckClick.current = true;
-    columnDrag.current = { active: true, columns: new Set([colIndex]) };
-    setColumnDragging(true);
-    selectColumn(colIndex);
+    shiftDrag.current = { startCol: colIndex, lastCol: colIndex };
+    setShiftDragging(true);
+    selectColumnRange(colIndex, colIndex);
   }
 
-  function extendColumnDrag(colIndex: number) {
-    const drag = columnDrag.current;
-    if (!drag?.active || drag.columns.has(colIndex)) return;
-    drag.columns.add(colIndex);
-    selectColumn(colIndex);
+  function extendShiftDrag(colIndex: number) {
+    const drag = shiftDrag.current;
+    if (!drag || drag.lastCol === colIndex) return;
+    drag.lastCol = colIndex;
+    // Fill every column between the anchor and the pointer, so a fast move can
+    // never leave an unintended gap in the consecutive run.
+    selectColumnRange(drag.startCol, colIndex);
   }
 
   function columnPointerProps(colIndex: number) {
     return {
-      onPointerDown: (event: ReactPointerEvent) => beginColumnDrag(event, colIndex),
-      onPointerEnter: () => extendColumnDrag(colIndex),
+      onPointerDown: (event: ReactPointerEvent) => beginShiftDrag(event, colIndex),
+      onPointerEnter: () => extendShiftDrag(colIndex),
+      onPointerMove: () => extendShiftDrag(colIndex),
     };
   }
 
   function clearSelection() {
     setSelected(new Set());
     lastSelected.current = null;
-    columnDrag.current = null;
+    shiftDrag.current = null;
     suppressCheckClick.current = false;
-    setColumnDragging(false);
+    setShiftDragging(false);
   }
 
   // Apply Present/Absent to every selected hour at once. Overwriting an hour
@@ -569,6 +676,7 @@ export function EncodeClient({
       setConflict(null);
       setSaveState("idle");
       setRestoredDraft(false);
+      clearSelection();
       setMessage({ ok: true, text: "Draft discarded." });
     } catch {
       setMessage({ ok: false, text: "Could not discard the draft." });
@@ -646,27 +754,124 @@ export function EncodeClient({
           onDiscard={dirty ? discardDraft : undefined}
         />
         {columns.length > 1 ? (
-          <div className="relative ml-auto">
-            <svg
+          <div className="relative ml-auto" ref={searchContainerRef}>
+            <Search
               aria-hidden="true"
-              viewBox="0 0 20 20"
-              className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-              fill="currentColor"
-            >
-              <path
-                fillRule="evenodd"
-                d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.452 4.391l3.328 3.329a.75.75 0 11-1.06 1.06l-3.329-3.328A7 7 0 012 9z"
-                clipRule="evenodd"
-              />
-            </svg>
+              className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-2"
+            />
             <input
               type="search"
               value={query}
-              onChange={(e) => setQueryValue(e.target.value)}
+              onChange={(event) => handleSearchChange(event.target.value)}
+              onFocus={() => {
+                setSuggestionsOpen(true);
+                setActiveSuggestion(-1);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  if (!suggestionsOpen) {
+                    setSuggestionsOpen(true);
+                    setActiveSuggestion(-1);
+                  } else {
+                    moveSuggestion(1);
+                  }
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  if (!suggestionsOpen) {
+                    setSuggestionsOpen(true);
+                    setActiveSuggestion(-1);
+                  } else {
+                    moveSuggestion(-1);
+                  }
+                } else if (event.key === "Enter") {
+                  if (suggestionsOpen && activeSuggestion >= 0) {
+                    event.preventDefault();
+                    chooseFaculty(activeSuggestion);
+                  } else if (suggestionsOpen && suggestions.length === 1) {
+                    event.preventDefault();
+                    chooseFaculty(0);
+                  }
+                } else if (event.key === "Escape" && suggestionsOpen) {
+                  event.preventDefault();
+                  setSuggestionsOpen(false);
+                  setActiveSuggestion(-1);
+                }
+              }}
               placeholder="Find faculty..."
-              className="input w-48 pl-8"
+              className="input w-56 pl-8 text-sm sm:w-64"
               aria-label="Find faculty column"
+              role="combobox"
+              aria-expanded={suggestionsOpen}
+              aria-controls={suggestionListId}
+              aria-autocomplete="list"
+              aria-activedescendant={
+                suggestionsOpen && activeSuggestion >= 0
+                  ? `${suggestionListId}-option-${activeSuggestion}`
+                  : undefined
+              }
+              autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
             />
+            <div
+              id={suggestionListId}
+              role="listbox"
+              aria-label="Faculty suggestions"
+              hidden={!suggestionsOpen}
+              className="absolute right-0 top-full z-50 mt-1 max-h-64 w-[min(20rem,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-line bg-white p-1 shadow-lg"
+            >
+              <div className="flex items-center justify-between border-b border-line px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted">
+                <span>{query.trim() ? "Matching faculty" : "Faculty columns"}</span>
+                <span>Up / Down · Enter</span>
+              </div>
+              {suggestions.length === 0 ? (
+                <p className="px-2 py-3 text-center text-xs text-muted" role="status">
+                  No faculty matches “{query.trim()}”.
+                </p>
+              ) : (
+                suggestions.map((match, index) => {
+                  const isActive = activeSuggestion === index;
+                  const isFocused = focusedFacultyId === match.facultyId;
+                  return (
+                    <button
+                      key={match.facultyId}
+                      id={`${suggestionListId}-option-${index}`}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      aria-current={isFocused ? "true" : undefined}
+                      tabIndex={-1}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onMouseEnter={() => setActiveSuggestion(index)}
+                      onClick={() => chooseFaculty(index)}
+                      className={
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors " +
+                        (isActive
+                          ? "bg-navy-2/10 text-navy"
+                          : isFocused
+                            ? "bg-slate-50 text-navy"
+                            : "text-ink hover:bg-slate-50")
+                      }
+                    >
+                      <UserRound aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-navy-2" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold">
+                          <HighlightedName
+                            name={match.fullName || match.label}
+                            query={query}
+                          />
+                        </span>
+                        <span className="block truncate text-[10px] text-muted">
+                          {isFocused ? "Current column · " : ""}Grid label: {match.label}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
           </div>
         ) : null}
       </div>
@@ -702,13 +907,20 @@ export function EncodeClient({
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-white px-3 py-2 text-xs">
-        <span className="font-semibold">{selected.size} selected</span>
+      <div
+        className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-white px-3 py-2 text-xs"
+        role="group"
+        aria-label="Bulk attendance actions"
+      >
+        <span className="badge badge-info" aria-live="polite">
+          {selected.size} selected
+        </span>
         <button
           type="button"
           className="btn btn-sm"
           onClick={selectAllCells}
           disabled={locked || allCells.length === 0}
+          title="Select every scheduled hour in this sheet"
         >
           Select all
         </button>
@@ -717,6 +929,7 @@ export function EncodeClient({
           className="btn btn-sm btn-primary"
           onClick={() => bulkApply("present")}
           disabled={locked || selected.size === 0}
+          title="Mark every selected hour present"
         >
           Mark present
         </button>
@@ -725,6 +938,7 @@ export function EncodeClient({
           className="btn btn-sm btn-danger"
           onClick={() => bulkApply("absent")}
           disabled={locked || selected.size === 0}
+          title="Mark every selected hour absent"
         >
           Mark absent
         </button>
@@ -733,12 +947,33 @@ export function EncodeClient({
           className="btn btn-sm"
           onClick={clearSelection}
           disabled={selected.size === 0}
+          title="Clear the current selection"
         >
           Cancel
         </button>
-        <span className={columnDragArmedLabel ? "text-blue-700" : "text-muted"}>
-          Hold Ctrl + W and drag across columns to select every hour in those columns. Shift-click
-          still selects a row range.
+        <span className="inline-flex items-center gap-1.5 text-muted">
+          <kbd className="rounded border border-line bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-navy">
+            Shift
+          </kbd>
+          + drag across cells to select consecutive columns. Shift-click a checkbox still selects a
+          row range.
+        </span>
+        <span
+          className="ml-auto flex items-center gap-2.5 border-l border-line pl-2.5 text-[10px] text-muted"
+          aria-label="Entry colour key"
+        >
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+            Present
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-rose-500" aria-hidden="true" />
+            Absent
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden="true" />
+            On leave
+          </span>
         </span>
       </div>
 
@@ -746,7 +981,7 @@ export function EncodeClient({
         className="rounded-md border border-line bg-white"
         label="Attendance encoding grid"
       >
-        <table className={"w-full border-collapse text-xs " + (columnDragging ? "select-none" : "")}>
+        <table className={"w-full border-collapse text-xs " + (shiftDragging ? "select-none" : "")}>
           <thead>
             <tr>
               <th
@@ -759,20 +994,32 @@ export function EncodeClient({
               {columns.map((col, colIndex) => {
                 const matched = matchedColumns.has(colIndex);
                 const columnSelected = selectedColumns.has(colIndex);
-                const headerTone = columnSelected
-                  ? "bg-blue-50 text-navy"
-                  : filtering && !matched
-                    ? "bg-slate-50 text-muted"
-                    : "bg-slate-100";
+                const focused = focusedFacultyId === col.facultyId;
+                const headerTone = focused
+                  ? "bg-navy-2 text-white"
+                  : columnSelected
+                    ? "bg-blue-50 text-navy"
+                    : filtering && !matched
+                      ? "bg-slate-50 text-muted"
+                      : "bg-slate-100";
                 return (
                   <th
                     key={col.facultyId}
+                    ref={(element) => {
+                      if (element) columnHeaders.current.set(col.facultyId, element);
+                      else columnHeaders.current.delete(col.facultyId);
+                    }}
                     colSpan={2}
                     scope="colgroup"
+                    title={col.fullName}
                     className={
-                      "min-w-[15rem] border border-line px-2 py-1 text-center font-bold " +
+                      "min-w-[15rem] border border-line px-2 py-1 text-center font-bold transition-colors " +
                       headerTone +
-                      (columnSelected ? " outline outline-2 -outline-offset-2 outline-blue-600" : "")
+                      (focused
+                        ? " ring-2 ring-inset ring-navy-deep"
+                        : columnSelected
+                          ? " outline outline-2 -outline-offset-2 outline-navy-2"
+                          : " hover:bg-slate-200")
                     }
                     {...columnPointerProps(colIndex)}
                   >
@@ -786,14 +1033,24 @@ export function EncodeClient({
                 <Fragment key={col.facultyId}>
                   <th
                     scope="col"
-                    className="border border-line bg-slate-100 px-2 py-1 text-xs"
+                    className={
+                      "border border-line px-2 py-1 text-xs transition-colors " +
+                      (focusedFacultyId === col.facultyId
+                        ? "bg-blue-50 text-navy"
+                        : "bg-slate-100 hover:bg-slate-200")
+                    }
                     {...columnPointerProps(colIndex)}
                   >
                     ROOM
                   </th>
                   <th
                     scope="col"
-                    className="border border-line bg-slate-100 px-2 py-1 text-xs"
+                    className={
+                      "border border-line px-2 py-1 text-xs transition-colors " +
+                      (focusedFacultyId === col.facultyId
+                        ? "bg-blue-50 text-navy"
+                        : "bg-slate-100 hover:bg-slate-200")
+                    }
                     {...columnPointerProps(colIndex)}
                   >
                     ENTRY
@@ -815,15 +1072,22 @@ export function EncodeClient({
                   const cell = row.cells[colIndex];
                   const cellValue = cell ? values[cell.key] : undefined;
                   const cellStatus = cellValue?.status ?? "unset";
-                  // Light green = Present, light red = Absent, neutral = blank.
-                  // The tint lives on the entry cell so the whole hour reads at a
-                  // glance without changing the existing grid structure.
+                  const isOnLeave =
+                    cellStatus === "absent" &&
+                    (cellValue?.reason ?? "").trim().toLowerCase() ===
+                      DEFAULT_ABSENCE_REASON.toLowerCase();
+                  const focusedColumn = focusedFacultyId === col.facultyId;
+                  // Tints only decorate the existing cell; the status value and
+                  // save payload are untouched. Amber distinguishes the default
+                  // "On Leave" absence from other absence reasons.
                   const statusClass =
                     cellStatus === "present"
-                      ? "bg-green-50"
-                      : cellStatus === "absent"
-                        ? "bg-red-50"
-                        : "";
+                      ? "bg-emerald-50"
+                      : isOnLeave
+                        ? "bg-amber-50"
+                        : cellStatus === "absent"
+                          ? "bg-rose-50"
+                          : "";
                   const entry = cell ? (
                     <EntryControl
                       cell={cell}
@@ -838,7 +1102,7 @@ export function EncodeClient({
                           suppressCheckClick.current = false;
                           return;
                         }
-                        if (columnDragArmed.current || columnDrag.current?.active) return;
+                        if (shiftDrag.current) return;
                         toggleSelect(cell.key, colIndex, rowIndex, shiftKey);
                       }}
                       setStatus={(status) => setStatus(cell.key, status)}
@@ -848,12 +1112,13 @@ export function EncodeClient({
                     <span className="text-muted">—</span>
                   );
                   const entryCellClass =
-                    "min-w-[11rem] border border-line px-1 py-1 " +
+                    "min-w-[11rem] border border-line px-1 py-1 transition-colors " +
                     statusClass +
                     " " +
                     dimClass +
+                    (focusedColumn ? " ring-1 ring-inset ring-navy-2/40" : "") +
                     (cell && selected.has(cell.key)
-                      ? " outline outline-2 -outline-offset-2 outline-blue-600"
+                      ? " outline outline-2 -outline-offset-2 outline-navy-2"
                       : "");
                   if (spot && typeof spot === "object") {
                     return (
@@ -861,8 +1126,11 @@ export function EncodeClient({
                         <td
                           rowSpan={spot.span}
                           className={
-                            "min-w-[6rem] border border-line px-1 py-1 text-center align-middle text-xs font-medium " +
-                            dimClass
+                            "min-w-[6rem] border border-line px-1 py-1 text-center align-middle text-xs font-medium transition-colors " +
+                            dimClass +
+                            (focusedColumn
+                              ? " bg-blue-50/60 ring-1 ring-inset ring-navy-2/40"
+                              : " hover:bg-slate-50")
                           }
                           {...columnPointerProps(colIndex)}
                         >
@@ -985,6 +1253,28 @@ function DraftIndicator({
   );
 }
 
+function HighlightedName({ name, query }: { name: string; query: string }) {
+  const match = matchText(name, query);
+  if (!match || match.indices.length === 0) return <>{name}</>;
+  const highlighted = new Set(match.indices);
+  return (
+    <>
+      {Array.from(name).map((character, index) =>
+        highlighted.has(index) ? (
+          <mark
+            key={index}
+            className="rounded-sm bg-navy-2/15 px-px text-navy-deep"
+          >
+            {character}
+          </mark>
+        ) : (
+          <span key={index}>{character}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 function EntryControl({
   cell,
   value,
@@ -1016,7 +1306,7 @@ function EntryControl({
             checked={checked}
             disabled={locked}
             aria-label={`Select hour ${cell.key}`}
-            title="Select this hour (Shift-click for a range; Ctrl + W and drag to select columns)"
+            title="Select this hour (Shift-click for a row range; Shift-drag cells for consecutive columns)"
             // The checkbox is fully controlled by `selected`; the native change is
             // ignored and the click (with its shiftKey) drives the selection. Not
             // calling preventDefault lets React reconcile the controlled `checked`

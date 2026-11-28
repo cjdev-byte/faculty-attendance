@@ -247,10 +247,26 @@ export default async function EncodePage({
 
   const existingByKey = new Map(existing.map((a) => [`${a.slotId}|${a.hourStart}`, a]));
 
-  const columns: EncodeColumn[] = sheet.columns.map((c) => ({
-    facultyId: c.facultyId,
-    label: c.label,
-  }));
+  // Reuse the faculty names already loaded with this sheet for autocomplete.
+  // No new query and no new faculty record is introduced here.
+  const facultyNames = new Map<number, { fullName: string; surname: string }>();
+  for (const slot of sheetSlots) {
+    if (slot.facultyId == null || !slot.facultyName || facultyNames.has(slot.facultyId)) continue;
+    facultyNames.set(slot.facultyId, {
+      fullName: slot.facultyName,
+      surname: slot.surname ?? slot.facultyName,
+    });
+  }
+
+  const columns: EncodeColumn[] = sheet.columns.map((c) => {
+    const identity = facultyNames.get(c.facultyId);
+    return {
+      facultyId: c.facultyId,
+      label: c.label,
+      fullName: identity?.fullName ?? c.label,
+      surname: identity?.surname ?? c.label,
+    };
+  });
 
   const rows: EncodeRow[] = sheet.rows.map((row) => {
     const cells: (EncodeCell | null)[] = sheet.columns.map((c) => {
