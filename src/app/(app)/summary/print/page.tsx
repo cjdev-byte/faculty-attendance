@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowLeft, UsersRound } from "lucide-react";
-import { requirePermission } from "@/lib/session";
+import { hasPermission, requirePermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getSettings } from "@/lib/settings";
 import { buildSummary } from "@/lib/summary";
@@ -9,8 +9,11 @@ import { formatISODate, todayUtc } from "@/lib/dates";
 import { getActiveTerm, parseTerm, isValidTerm } from "@/lib/terms";
 import { getCollegeOptions, normalizeScopeSelection } from "@/lib/colleges";
 import { CET_COLLEGE_CODE } from "@/lib/college-catalog";
+import logo1 from "@/app/logo/logo1.png";
+import logo2 from "@/app/logo/logo2.png";
 import { AutoPrint } from "../../attendance/AutoPrint";
 import { PrintButton } from "../../attendance/PrintButton";
+import { SummaryExportButton } from "../SummaryExportButton";
 
 export default async function SummaryPrintPage({
   searchParams,
@@ -32,7 +35,7 @@ export default async function SummaryPrintPage({
   }>;
 }) {
   const user = await requirePermission(PERMISSIONS.SUMMARY_PRINT);
-  void user;
+  const canExport = hasPermission(user, PERMISSIONS.SUMMARY_EXPORT);
   const params = await searchParams;
   const rangeResult = resolveSummaryRange(params);
   if (!rangeResult.ok) {
@@ -92,18 +95,22 @@ export default async function SummaryPrintPage({
   const rows = facultyFilter ? summary.faculty.filter((f) => f.facultyId === facultyFilter) : summary.faculty;
 
   const generated = formatISODate(todayUtc());
-  const reportDetails = [
-    course ? `Program: ${course.code}` : collegeName ? `College: ${collegeName}` : null,
-    department
-      ? `Department: ${
-          department === "unassigned" ? "Faculty without a department" : department
-        }`
-      : null,
-    selectedTerm ? `${selectedTerm.schoolYear} ${selectedTerm.semester}` : null,
-    `Generated: ${generated}`,
-  ]
-    .filter(Boolean)
-    .join(" | ");
+  const schoolLogo = settings.school_logo || logo1.src;
+  const collegeLogo = settings.college_logo || logo2.src;
+  const departmentName =
+    department === "unassigned"
+      ? "Faculty without a department"
+      : collegeOptions.colleges.find((c) => c.code.toUpperCase() === department.toUpperCase())?.name ??
+        department;
+  const programLabel = course
+    ? `${course.code}${course.name ? ` — ${course.name}` : ""}`
+    : collegeName
+      ? `All programs in ${collegeName}`
+      : "All programs in scope";
+  const periodLabel = selectedTerm
+    ? `${selectedTerm.schoolYear} · ${selectedTerm.semester}`
+    : "All academic periods";
+  const dateRangeLabel = `${formatISODate(range.start)} to ${formatISODate(range.end)}`;
 
   const qs = new URLSearchParams({
     rangeMode: range.mode,
@@ -154,6 +161,13 @@ export default async function SummaryPrintPage({
                 : "Print every faculty member in this range"
             }
           />
+          {canExport ? (
+            <SummaryExportButton
+              href={`/api/summary/export?${qs.toString()}`}
+              label={selectedFaculty ? "Export all to Excel" : "Export to Excel"}
+              title="Download the workbook for this same scope and date range"
+            />
+          ) : null}
         </div>
       </div>
 
@@ -165,21 +179,53 @@ export default async function SummaryPrintPage({
         tabIndex={0}
         className="print-sheet scroll-region overflow-x-auto bg-white p-4 print-scroll"
       >
-        <div className="text-center">
-          <p className="text-sm font-bold">{settings.school_header}</p>
-          <p className="text-sm font-semibold">{settings.college_header}</p>
-          <h1 className="text-base font-bold tracking-widest">
-            {selectedFaculty ? "INDIVIDUAL FACULTY ATTENDANCE SUMMARY" : "ATTENDANCE SUMMARY"}
+        <header className="report-heading text-center">
+          <div className="mb-2 flex items-center justify-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={schoolLogo} alt="School logo" className="h-12 w-12 shrink-0 object-contain" />
+            <div>
+              <p className="text-sm font-bold">{settings.school_header}</p>
+              <p className="text-xs font-semibold">{settings.college_header}</p>
+            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={collegeLogo} alt="College logo" className="h-12 w-12 shrink-0 object-contain" />
+          </div>
+          <h1 className="text-base font-bold tracking-widest text-navy">
+            {selectedFaculty ? "INDIVIDUAL FACULTY ATTENDANCE SUMMARY" : "ATTENDANCE SUMMARY REPORT"}
           </h1>
-          <p className="text-sm font-semibold">{range.header}</p>
-          {selectedFaculty ? (
-            <p className="text-sm font-semibold">
-              {selectedFaculty.name}
-              {selectedFaculty.department ? ` — ${selectedFaculty.department}` : " — No department assigned"}
-            </p>
-          ) : null}
-          <p className="text-xs">{reportDetails}</p>
-        </div>
+          <p className="mt-0.5 text-sm font-semibold">{range.header}</p>
+          <dl className="report-meta mt-2 grid gap-x-5 gap-y-0.5 text-left text-[11px] sm:grid-cols-2">
+            <div className="flex gap-1">
+              <dt className="font-semibold">Academic period:</dt>
+              <dd>{periodLabel}</dd>
+            </div>
+            <div className="flex gap-1">
+              <dt className="font-semibold">Date range:</dt>
+              <dd className="whitespace-nowrap">{dateRangeLabel}</dd>
+            </div>
+            <div className="flex gap-1">
+              <dt className="font-semibold">Department:</dt>
+              <dd>{departmentName}</dd>
+            </div>
+            <div className="flex gap-1">
+              <dt className="font-semibold">Program:</dt>
+              <dd>{programLabel}</dd>
+            </div>
+            {selectedFaculty ? (
+              <div className="flex gap-1 sm:col-span-2">
+                <dt className="font-semibold">Faculty:</dt>
+                <dd>
+                  {selectedFaculty.name}
+                  {selectedFaculty.department ? ` — ${selectedFaculty.department}` : " — No department assigned"}
+                </dd>
+              </div>
+            ) : null}
+            <div className="flex gap-1 sm:col-span-2">
+              <dt className="font-semibold">Generated:</dt>
+              <dd>{generated}</dd>
+            </div>
+          </dl>
+        </header>
 
         {summary.incomplete.length > 0 ? (
           <p className="mt-2 border border-amber-400 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
@@ -222,35 +268,29 @@ export default async function SummaryPrintPage({
               </div>
             </div>
 
-            <table className="mt-3 w-full border-collapse text-[11px]">
+            <table className="report-table mt-3 min-w-[46rem]">
               <caption className="visually-hidden">Daily breakdown</caption>
               <thead>
                 <tr>
-                  <th scope="col" className="border border-black px-1 py-0.5 text-left">Date</th>
-                  <th scope="col" className="border border-black px-1 py-0.5 text-left">Program</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Scheduled hrs</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Present hrs</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Absent hrs</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Not encoded</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Status</th>
+                  <th scope="col" className="text-left">Date</th>
+                  <th scope="col" className="text-left">Program</th>
+                  <th scope="col" className="text-right">Scheduled hrs</th>
+                  <th scope="col" className="text-right">Present hrs</th>
+                  <th scope="col" className="text-right">Absent hrs</th>
+                  <th scope="col" className="text-right">Not encoded</th>
+                  <th scope="col" className="text-left">Status</th>
                 </tr>
               </thead>
               <tbody>
                 {selectedFaculty.daily.map((row) => (
                   <tr key={`${row.date}-${row.course}`} className="break-inside-avoid">
-                    <td className="whitespace-nowrap border border-black px-1 py-0.5">{row.date}</td>
-                    <td className="border border-black px-1 py-0.5">{row.course}</td>
-                    <td className="border border-black px-1 py-0.5 text-center">
-                      {row.scheduledHours}
-                    </td>
-                    <td className="border border-black px-1 py-0.5 text-center">{row.presentHours}</td>
-                    <td className="border border-black px-1 py-0.5 text-center">{row.absentHours}</td>
-                    <td className="border border-black px-1 py-0.5 text-center">
-                      {row.unencodedHours}
-                    </td>
-                    <td className="border border-black px-1 py-0.5">
-                      {row.encoded ? "Encoded" : "Not fully encoded"}
-                    </td>
+                    <td className="whitespace-nowrap">{row.date}</td>
+                    <td>{row.course}</td>
+                    <td className="text-right">{row.scheduledHours}</td>
+                    <td className="text-right">{row.presentHours}</td>
+                    <td className="text-right">{row.absentHours}</td>
+                    <td className="text-right">{row.unencodedHours}</td>
+                    <td>{row.encoded ? "Encoded" : "Not fully encoded"}</td>
                   </tr>
                 ))}
                 {selectedFaculty.daily.length === 0 ? (
@@ -281,37 +321,33 @@ export default async function SummaryPrintPage({
           </>
         ) : (
           <>
-            <table className="mt-3 w-full border-collapse text-[11px]">
+            <table className="report-table mt-3 min-w-[60rem]">
               <caption className="visually-hidden">Faculty attendance summary</caption>
               <thead>
                 <tr>
-                  <th scope="col" className="border border-black px-1 py-0.5 text-left">Faculty</th>
-                  <th scope="col" className="border border-black px-1 py-0.5 text-left">Department</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Scheduled hrs</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Present hrs</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Absent hrs</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Not encoded</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Present days</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Absent days</th>
-                  <th scope="col" className="border border-black px-1 py-0.5">Partial days</th>
+                  <th scope="col" className="text-left">Faculty</th>
+                  <th scope="col" className="text-left">Department</th>
+                  <th scope="col" className="text-right">Scheduled hrs</th>
+                  <th scope="col" className="text-right">Present hrs</th>
+                  <th scope="col" className="text-right">Absent hrs</th>
+                  <th scope="col" className="text-right">Not encoded</th>
+                  <th scope="col" className="text-right">Present days</th>
+                  <th scope="col" className="text-right">Absent days</th>
+                  <th scope="col" className="text-right">Partial days</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((f) => (
                   <tr key={f.facultyId} className="break-inside-avoid">
-                    <td className="border border-black px-1 py-0.5">{f.name}</td>
-                    <td className="border border-black px-1 py-0.5 text-[10px]">
-                      {f.department ?? "No department"}
-                    </td>
-                    <td className="border border-black px-1 py-0.5 text-center">
-                      {f.encodedScheduledHours}
-                    </td>
-                    <td className="border border-black px-1 py-0.5 text-center">{f.presentHours}</td>
-                    <td className="border border-black px-1 py-0.5 text-center">{f.absentHours}</td>
-                    <td className="border border-black px-1 py-0.5 text-center">{f.unencodedHours}</td>
-                    <td className="border border-black px-1 py-0.5 text-center">{f.presentDays}</td>
-                    <td className="border border-black px-1 py-0.5 text-center">{f.absentDays}</td>
-                    <td className="border border-black px-1 py-0.5 text-center">{f.partialDays}</td>
+                    <td>{f.name}</td>
+                    <td className="text-[10px]">{f.department ?? "No department"}</td>
+                    <td className="text-right">{f.encodedScheduledHours}</td>
+                    <td className="text-right">{f.presentHours}</td>
+                    <td className="text-right">{f.absentHours}</td>
+                    <td className="text-right">{f.unencodedHours}</td>
+                    <td className="text-right">{f.presentDays}</td>
+                    <td className="text-right">{f.absentDays}</td>
+                    <td className="text-right">{f.partialDays}</td>
                   </tr>
                 ))}
                 {rows.length === 0 ? (
@@ -343,7 +379,7 @@ export default async function SummaryPrintPage({
           </>
         )}
 
-        <div className="mt-8 flex items-end justify-between text-[11px]">
+        <div className="report-signatures signature-block mt-8 flex items-end justify-between gap-8 text-[11px]">
           <div className="w-40">
             <p className="text-[10px]">Prepared by:</p>
             <p className="mt-6 border-t border-black px-1 pt-1 text-center font-semibold">

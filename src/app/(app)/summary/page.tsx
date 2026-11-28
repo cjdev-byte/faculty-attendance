@@ -4,7 +4,6 @@ import {
   CalendarRange,
   CheckCheck,
   Clock3,
-  FileSpreadsheet,
   Inbox,
   ListFilter,
   Printer,
@@ -31,6 +30,7 @@ import { ScrollArea } from "../ScrollArea";
 import { CollegeCourseFilter } from "../CollegeCourseFilter";
 import { PersistForm } from "../PersistForm";
 import { SummaryRangePicker } from "../SummaryRangePicker";
+import { SummaryExportButton } from "./SummaryExportButton";
 
 export default async function SummaryPage({
   searchParams,
@@ -252,12 +252,17 @@ export default async function SummaryPage({
               Show all faculty
             </Link>
           ) : null}
-          {hasPermission(user, PERMISSIONS.SUMMARY_EXPORT) && (
-            <a href={`/api/summary/export?${qs.toString()}`} className="btn btn-sm btn-primary">
-              <FileSpreadsheet className="h-4 w-4" aria-hidden />
-              Export to Excel
-            </a>
-          )}
+          {hasPermission(user, PERMISSIONS.SUMMARY_EXPORT) ? (
+            <SummaryExportButton
+              href={`/api/summary/export?${qs.toString()}`}
+              label={selectedFaculty ? "Export all to Excel" : "Export to Excel"}
+              title={
+                selectedFaculty
+                  ? "Download the full scope workbook; the export includes every faculty member"
+                  : "Download the attendance summary as an Excel workbook"
+              }
+            />
+          ) : null}
         </section>
       </div>
 

@@ -356,6 +356,20 @@ dialog::backdrop {
     z-index: 10;
   }
 
+  /* Printable report tables: stable borders and numeric alignment on screen,
+     with paper-specific overrides in the print block below. */
+  .report-table {
+    @apply w-full border-collapse text-[11px] text-ink;
+    font-variant-numeric: tabular-nums;
+  }
+  .report-table th,
+  .report-table td {
+    @apply border border-black px-1.5 py-1 align-middle;
+  }
+  .report-table thead th {
+    @apply bg-white text-[10px] font-semibold uppercase tracking-wide text-navy;
+  }
+
   /* Sortable column headings (F17). The button fills the cell and supplies the
      padding, so the <th> drops its own; the arrow is decorative (the empty
      alternative text keeps it out of the accessibility tree). */
@@ -514,10 +528,20 @@ dialog::backdrop {
 }
 
 @media print {
+  /* Default reports are portrait A4. The dense daily attendance grid opts into
+     the named landscape page below; no report is forced into one orientation. */
   @page {
-    size: landscape;
+    size: A4 portrait;
+    margin: 12mm 10mm;
+  }
+  @page attendance-landscape {
+    size: A4 landscape;
     margin: 10mm;
   }
+  .print-sheet--landscape {
+    page: attendance-landscape;
+  }
+
   .no-print {
     display: none !important;
   }
@@ -528,6 +552,7 @@ dialog::backdrop {
     padding: 0;
   }
   .print-sheet {
+    padding: 0 !important;
     break-after: page;
     page-break-after: always;
     margin: 0 !important;
@@ -541,8 +566,8 @@ dialog::backdrop {
   .scroll-region {
     contain: none !important;
   }
-  /* The last sheet must not emit a trailing blank page. */
-  .print-sheet:last-child {
+  /* The last sheet/day must not emit a trailing blank page. */
+  .print-sheet:last-of-type {
     break-after: auto;
     page-break-after: auto;
   }
@@ -556,6 +581,7 @@ dialog::backdrop {
     break-after: auto;
     page-break-after: auto;
   }
+
   /* Repeat column headings on every printed page and never split a row. */
   thead {
     display: table-header-group;
@@ -574,6 +600,51 @@ dialog::backdrop {
   h3 {
     break-after: avoid;
     page-break-after: avoid;
+  }
+
+  /* Keep report identity and signature lines intact on a single page. */
+  .report-heading,
+  .report-meta,
+  .signature-block,
+  .report-signatures {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .signature-block,
+  .report-signatures {
+    break-before: avoid;
+    page-break-before: avoid;
+  }
+
+  /* Screen scroll minimums are removed so wide tables fit the paper width. */
+  .report-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    table-layout: auto;
+  }
+  .report-table th,
+  .report-table td {
+    padding: 1.2mm 1.6mm !important;
+    font-size: 9pt;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  .report-table .whitespace-nowrap {
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+  .report-table thead th {
+    background: transparent !important;
+    color: #000 !important;
+  }
+  /* Table fills are screen affordances; borders carry the meaning on paper. */
+  .print-sheet .bg-slate-50,
+  .print-sheet .bg-amber-50 {
+    background: transparent !important;
+  }
+  .print-sheet .text-amber-800 {
+    color: #6b3410 !important;
   }
   .data-table tbody tr:hover {
     background: transparent;

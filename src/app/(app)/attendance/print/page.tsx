@@ -867,6 +867,8 @@ export default async function PrintPage({
                   checkedBy: signature.checkedBy,
                   preparedDesignation: signature.preparedDesignation,
                   checkedDesignation: signature.checkedDesignation,
+                  schoolYear: selectedTerm.schoolYear,
+                  semester: selectedTerm.semester,
                 }}
                 courses={
                   department

@@ -12,6 +12,9 @@ import { writeAudit } from "@/lib/audit";
 
 export const maxDuration = 60;
 
+const NAVY = "FF142B4A";
+const HEADER_FILL = "FFE8EDF3";
+
 function uniqueSheetName(name: string, used: Set<string>): string {
   const base = (name.replace(/[\\/?*[\]:]/g, " ").trim() || "Faculty").slice(0, 31);
   let candidate = base;
@@ -23,6 +26,73 @@ function uniqueSheetName(name: string, used: Set<string>): string {
   }
   used.add(candidate.toLowerCase());
   return candidate;
+}
+
+// Presentation only. Cell values, row order, and sheet names are untouched.
+function styleHeaderRow(row: ExcelJS.Row, numericColumns: number[]) {
+  row.height = 26;
+  row.font = { name: "Calibri", bold: true, color: { argb: NAVY } };
+  row.eachCell((cell, colNumber) => {
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: HEADER_FILL } };
+    cell.border = thinBorder();
+    cell.alignment = {
+      vertical: "middle",
+      horizontal: numericColumns.includes(colNumber) ? "right" : "center",
+      wrapText: true,
+    };
+  });
+}
+
+function styleBodyRow(row: ExcelJS.Row, numericColumns: number[]) {
+  row.eachCell((cell, colNumber) => {
+    cell.border = thinBorder();
+    cell.alignment = {
+      vertical: "middle",
+      horizontal: numericColumns.includes(colNumber) ? "right" : "left",
+    };
+    if (numericColumns.includes(colNumber) && typeof cell.value === "number") {
+      // Display precision only; the underlying value is not rounded or changed.
+      cell.numFmt = "0.##";
+    }
+  });
+}
+
+function configureWorksheet(
+  ws: ExcelJS.Worksheet,
+  headerRowNumber: number,
+  lastDataRow: number,
+  lastColumn: string,
+  orientation: "portrait" | "landscape",
+  headerTitle: string,
+) {
+  const firstDataRow = `A${headerRowNumber + 1}`;
+  ws.views = [
+    {
+      state: "frozen",
+      ySplit: headerRowNumber,
+      topLeftCell: firstDataRow,
+      activeCell: firstDataRow,
+    },
+  ];
+  ws.autoFilter = {
+    from: `A${headerRowNumber}`,
+    to: `${lastColumn}${lastDataRow}`,
+  };
+  ws.pageSetup = {
+    paperSize: 9, // A4
+    orientation,
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 0,
+    horizontalCentered: true,
+    showGridLines: false,
+    margins: { left: 0.35, right: 0.35, top: 0.55, bottom: 0.55, header: 0.2, footer: 0.2 },
+    printTitlesRow: `${headerRowNumber}:${headerRowNumber}`,
+  };
+  ws.headerFooter = {
+    oddHeader: `&C&"Calibri,Bold"${headerTitle.replace(/&/g, "&&")}`,
+    oddFooter: "&LGenerated: &D&CPage &P of &N&RFaculty Attendance System",
+  };
 }
 
 export async function GET(request: Request) {
@@ -108,30 +178,39 @@ export async function GET(request: Request) {
   // ----- Overall summary -----
   const overall = workbook.addWorksheet("Overall Summary");
   overall.columns = [
-    { width: 34 },
+    { width: 36 },
     { width: 14 },
     { width: 14 },
     { width: 14 },
-    { width: 13 },
+    { width: 14 },
     { width: 13 },
     { width: 13 },
     { width: 13 },
   ];
   overall.mergeCells("A1:H1");
   overall.getCell("A1").value = range.header;
-  overall.getCell("A1").font = { bold: true, size: 14 };
+  overall.getCell("A1").font = { name: "Calibri", bold: true, size: 14, color: { argb: NAVY } };
+  overall.getCell("A1").alignment = { vertical: "middle", horizontal: "left" };
+  overall.getRow(1).height = 24;
   overall.mergeCells("A2:H2");
   overall.getCell("A2").value = `Generated: ${generated}   |   ${scopeLabel}${
     selectedTerm ? `   |   ${selectedTerm.schoolYear} ${selectedTerm.semester}` : ""
   }`;
+  overall.getCell("A2").font = { name: "Calibri", size: 10, color: { argb: "FF4B5563" } };
+  overall.getCell("A2").alignment = { vertical: "middle", horizontal: "left", wrapText: true };
+  overall.getRow(2).height = 20;
   overall.mergeCells("A3:H3");
   overall.getCell("A3").value = `Faculty: ${summary.totals.facultyCount}   Encoded scheduled hrs: ${summary.totals.scheduledHours}   Present hrs: ${summary.totals.presentHours}   Absent hrs: ${summary.totals.absentHours}   Not encoded hrs: ${summary.totals.unencodedHours}`;
+  overall.getCell("A3").font = { name: "Calibri", size: 10 };
+  overall.getCell("A3").alignment = { vertical: "middle", horizontal: "left", wrapText: true };
+  overall.getRow(3).height = 20;
   if (summary.incomplete.length > 0) {
     overall.mergeCells("A4:H4");
     overall.getCell("A4").value = `INCOMPLETE: ${summary.incomplete.length} date/program scope(s) not encoded and excluded from absent hours: ${summary.incomplete
       .map((i) => `${i.date} ${i.course}`)
       .join("; ")}`;
-    overall.getCell("A4").font = { color: { argb: "FF9A3412" }, bold: true };
+    overall.getCell("A4").font = { name: "Calibri", color: { argb: "FF9A3412" }, bold: true };
+    overall.getCell("A4").alignment = { vertical: "middle", horizontal: "left", wrapText: true };
   }
 
   const headerRow = overall.addRow([
@@ -144,11 +223,7 @@ export async function GET(request: Request) {
     "Absent days",
     "Partial days",
   ]);
-  headerRow.font = { bold: true };
-  headerRow.eachCell((cell) => {
-    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE4E4E7" } };
-    cell.border = thinBorder();
-  });
+  styleHeaderRow(headerRow, [2, 3, 4, 5, 6, 7, 8]);
   for (const f of summary.faculty) {
     const row = overall.addRow([
       f.name,
@@ -160,27 +235,33 @@ export async function GET(request: Request) {
       f.absentDays,
       f.partialDays,
     ]);
-    row.eachCell((cell) => (cell.border = thinBorder()));
+    styleBodyRow(row, [2, 3, 4, 5, 6, 7, 8]);
   }
+  configureWorksheet(overall, headerRow.number, overall.rowCount, "H", "landscape", "Attendance Summary");
 
   // ----- One sheet per faculty -----
   const used = new Set<string>(["overall summary"]);
   for (const f of summary.faculty) {
     const ws = workbook.addWorksheet(uniqueSheetName(f.name, used));
     ws.columns = [
-      { width: 12 },
-      { width: 12 },
-      { width: 12 },
-      { width: 12 },
-      { width: 12 },
-      { width: 12 },
-      { width: 16 },
+      { width: 14 },
+      { width: 14 },
+      { width: 14 },
+      { width: 14 },
+      { width: 14 },
+      { width: 15 },
+      { width: 20 },
     ];
     ws.mergeCells("A1:G1");
     ws.getCell("A1").value = f.name;
-    ws.getCell("A1").font = { bold: true, size: 13 };
+    ws.getCell("A1").font = { name: "Calibri", bold: true, size: 13, color: { argb: NAVY } };
+    ws.getCell("A1").alignment = { vertical: "middle", horizontal: "left" };
+    ws.getRow(1).height = 24;
     ws.mergeCells("A2:G2");
     ws.getCell("A2").value = `${range.header}   |   Generated: ${generated}`;
+    ws.getCell("A2").font = { name: "Calibri", size: 10, color: { argb: "FF4B5563" } };
+    ws.getCell("A2").alignment = { vertical: "middle", horizontal: "left", wrapText: true };
+    ws.getRow(2).height = 20;
 
     const head = ws.addRow([
       "Date",
@@ -191,11 +272,7 @@ export async function GET(request: Request) {
       "Not encoded hrs",
       "Status",
     ]);
-    head.font = { bold: true };
-    head.eachCell((cell) => {
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE4E4E7" } };
-      cell.border = thinBorder();
-    });
+    styleHeaderRow(head, [3, 4, 5, 6]);
 
     for (const d of f.daily) {
       const row = ws.addRow([
@@ -207,7 +284,8 @@ export async function GET(request: Request) {
         d.unencodedHours,
         d.encoded ? "Saved" : "Not fully encoded",
       ]);
-      row.eachCell((cell) => (cell.border = thinBorder()));
+      row.getCell(1).alignment = { vertical: "middle", horizontal: "left" };
+      styleBodyRow(row, [3, 4, 5, 6]);
     }
 
     const totals = ws.addRow([
@@ -219,17 +297,26 @@ export async function GET(request: Request) {
       f.unencodedHours,
       `${f.presentDays}P / ${f.absentDays}A / ${f.partialDays}partial days`,
     ]);
-    totals.font = { bold: true };
-    totals.eachCell((cell) => (cell.border = thinBorder()));
+    totals.font = { name: "Calibri", bold: true, color: { argb: NAVY } };
+    styleBodyRow(totals, [3, 4, 5, 6]);
 
     if (f.reasons.length > 0) {
       ws.addRow([]);
       const rh = ws.addRow(["Absence reasons", "Date", "Reason"]);
-      rh.font = { bold: true };
+      rh.font = { name: "Calibri", bold: true, color: { argb: NAVY } };
+      rh.eachCell((cell) => {
+        cell.border = thinBorder();
+        cell.alignment = { vertical: "middle", horizontal: "left", wrapText: true };
+      });
       for (const r of f.reasons) {
-        ws.addRow(["", r.date, `${r.course}: ${r.reason}`]);
+        const reasonRow = ws.addRow(["", r.date, `${r.course}: ${r.reason}`]);
+        reasonRow.eachCell((cell) => {
+          cell.border = thinBorder();
+          cell.alignment = { vertical: "top", horizontal: "left", wrapText: true };
+        });
       }
     }
+    configureWorksheet(ws, head.number, totals.number, "G", "portrait", "Individual Attendance Summary");
   }
 
   const arrayBuffer = await workbook.xlsx.writeBuffer();

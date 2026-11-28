@@ -24,6 +24,8 @@ export type SheetHeaderData = {
   checkedBy: string;
   preparedDesignation?: string;
   checkedDesignation?: string;
+  schoolYear?: string;
+  semester?: string;
 };
 
 export function AttendanceSheets({
@@ -61,7 +63,7 @@ export function AttendanceSheets({
     return (
       <div className="space-y-8">
         {(onlyPage ? (selected ? [selected] : []) : list).map((course, index) => (
-          <section key={course.id} className="print-sheet mb-8 bg-white p-3 shadow-sm">
+          <section key={course.id} className="print-sheet print-sheet--landscape scroll-region print-scroll mb-8 overflow-x-auto bg-white p-3 shadow-sm">
             <SheetHead date={date} header={header} course={course} />
             <p className="my-16 text-center text-base font-bold">
               No class &ndash; {noClassLabel}
@@ -197,7 +199,7 @@ function ProgramSheetPage({
   }
 
   return (
-    <section className="print-sheet mb-8 bg-white p-3 shadow-sm">
+    <section className="print-sheet print-sheet--landscape scroll-region print-scroll mb-8 overflow-x-auto bg-white p-3 shadow-sm">
       {dialog}
       <SheetHead date={date} header={header} course={course} />
 
@@ -208,7 +210,7 @@ function ProgramSheetPage({
         </p>
       ) : null}
 
-      <table className="w-full border-collapse text-[11px] leading-tight">
+      <table className="report-table mt-2 min-w-[54rem] text-[11px] leading-tight">
         <thead>
           <tr>
             <th rowSpan={2} scope="col" className="border border-black px-1 py-0.5 text-center">
@@ -334,10 +336,15 @@ function SheetHead({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={rightLogo} alt="College logo" className="h-14 w-14 shrink-0 object-contain" />
       </div>
-      <div className="mt-1 flex flex-wrap items-center justify-between text-[11px]">
-        <span>
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-4 text-[11px]">
+        <span className="whitespace-nowrap">
           <strong>DATE:</strong> {formatLong(date)}
         </span>
+        {header.schoolYear && header.semester ? (
+          <span className="whitespace-nowrap">
+            <strong>ACADEMIC PERIOD:</strong> {header.schoolYear} · {header.semester}
+          </span>
+        ) : null}
         <span>
           <strong>COLLEGE:</strong> {course.collegeName ?? "UNASSIGNED"}
         </span>
@@ -359,7 +366,7 @@ function SheetFoot({
   totalPages: number;
 }) {
   return (
-    <div className="mt-3 text-[11px]">
+    <div className="signature-block mt-4 break-inside-avoid text-[11px]">
       <p className="mb-2 italic">
         Legend: &#10003; = present; blank = not encoded. A blank is never counted as an absence
         until staff explicitly marks it absent.
