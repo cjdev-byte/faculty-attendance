@@ -3,14 +3,12 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { ActionForm, ActionButton } from "../ActionForm";
 import {
-  assignRoles,
   createRole,
   createUser,
-  resetPassword,
-  toggleUserActive,
   updateRolePermissions,
   deleteRole,
 } from "./actions";
+import { UsersTable } from "./UsersTable";
 
 export default async function UsersPage() {
   const actor = await requirePermission(PERMISSIONS.USERS_VIEW);
@@ -84,84 +82,7 @@ export default async function UsersPage() {
 
       <section className="card">
         <h2 className="mb-3 section-title">Users ({users.length})</h2>
-        <div role="region" aria-label="Users" tabIndex={0} className="scroll-region overflow-auto">
-          <table className="data-table">
-          <caption className="visually-hidden">Users</caption>
-          <thead>
-            <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Username</th>
-              <th scope="col">Roles</th>
-              <th scope="col">Status</th>
-              {canManageUsers ? <th scope="col" aria-label="Actions"></th> : null}
-            </tr>
-          </thead>
-          <tbody>
-            {users.map((u) => (
-              <tr key={u.id}>
-                <td>{u.name}</td>
-                <td className="font-mono text-xs">{u.username}</td>
-                <td>{u.userRoles.map((ur) => ur.role.name).join(", ")}</td>
-                <td>
-                  {u.active ? (
-                    <span className="badge badge-success">Active</span>
-                  ) : (
-                    <span className="badge badge-neutral">Inactive</span>
-                  )}
-                </td>
-                {canManageUsers ? (
-                  <td className="align-middle">
-                    <div className="flex items-center gap-2 whitespace-nowrap">
-                      <ActionButton
-                        action={toggleUserActive}
-                        label={u.active ? "Deactivate" : "Activate"}
-                        fields={{ userId: u.id }}
-                      />
-                      <details>
-                        <summary className="cursor-pointer text-xs text-navy-2">Manage</summary>
-                        <div className="mt-2 w-64 space-y-2">
-                          <ActionForm action={assignRoles} submitLabel="Save roles">
-                            <input type="hidden" name="userId" value={u.id} />
-                            <fieldset>
-                              <legend className="visually-hidden">Roles for {u.name}</legend>
-                              <div className="flex flex-wrap gap-2">
-                                {roles.map((role) => (
-                                  <label key={role.id} className="flex items-center gap-1 text-xs">
-                                    <input
-                                      type="checkbox"
-                                      name="roleIds"
-                                      value={role.id}
-                                      defaultChecked={u.userRoles.some((ur) => ur.roleId === role.id)}
-                                    />
-                                    {role.name}
-                                  </label>
-                                ))}
-                              </div>
-                            </fieldset>
-                          </ActionForm>
-                          <ActionForm action={resetPassword} submitLabel="Reset password">
-                            <input type="hidden" name="userId" value={u.id} />
-                            <label className="visually-hidden" htmlFor={`reset-password-${u.id}`}>
-                              New temporary password for {u.name}
-                            </label>
-                            <input
-                              id={`reset-password-${u.id}`}
-                              name="password"
-                              type="text"
-                              className="input"
-                              placeholder="New temporary password"
-                            />
-                          </ActionForm>
-                        </div>
-                      </details>
-                    </div>
-                  </td>
-                  ) : null}
-                </tr>
-              ))}
-          </tbody>
-          </table>
-        </div>
+        <UsersTable users={users} roles={roles} canManageUsers={canManageUsers} />
       </section>
 
       {canManageRoles ? (

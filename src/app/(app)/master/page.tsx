@@ -2,21 +2,10 @@ import Link from "next/link";
 import { requirePermission, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
-import { ActionForm, ActionButton } from "../ActionForm";
-import { SearchForm } from "../SearchForm";
-import { ScrollArea } from "../ScrollArea";
-import { SortableTable } from "../SortableTable";
-import {
-  createFaculty,
-  createCourse,
-  createRoom,
-  deleteRoom,
-  deleteCourse,
-  deleteFaculty,
-  toggleFaculty,
-  updateFacultyName,
-} from "./actions";
 import { findDuplicateFacultyRows } from "@/lib/faculty-department";
+import { FacultyManager } from "./FacultyManager";
+import { ProgramsManager } from "./ProgramsManager";
+import { RoomsManager } from "./RoomsManager";
 
 type TabId = "faculty" | "programs" | "rooms";
 
@@ -132,334 +121,31 @@ export default async function MasterPage({
       </nav>
 
       {tab === "faculty" ? (
-        <section className="card min-w-0 space-y-4">
-          <h2 className="section-title">CET Faculty ({faculty.length})</h2>
-          <p className="text-xs text-muted">
-            All registered faculty belong to the College of Engineering and Technology (CET).
-            Teaching minor or cross-cutting subjects does not alter department assignment.
-          </p>
-
-          {duplicates.length > 0 ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              <p className="font-semibold">
-                {duplicates.length} possible duplicate roster name
-                {duplicates.length === 1 ? "" : "s"} detected.
-              </p>
-              <ul className="mt-1 list-disc pl-4">
-                {duplicates.slice(0, 10).map((d) => (
-                  <li key={d.key}>
-                    {d.fullName} — {d.ids.length} rows (IDs {d.ids.join(", ")})
-                  </li>
-                ))}
-              </ul>
-              {duplicates.length > 10 ? (
-                <p className="mt-1">…and {duplicates.length - 10} more.</p>
-              ) : null}
-            </div>
-          ) : null}
-
-          <SearchForm
-            action="/master"
-            name="fq"
-            defaultValue={fq}
-            placeholder="Search faculty name..."
-            hidden={{ cq, rq, tab }}
-          />
-          {canManage ? (
-            <details className="rounded-lg border border-line">
-              <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-navy">
-                Add faculty
-              </summary>
-              <div className="border-t border-line p-3">
-                <ActionForm action={createFaculty} submitLabel="Add faculty" resetOnSuccess>
-                  <label className="label req" htmlFor="faculty-name">
-                    Full name (Surname, Given Middle)
-                  </label>
-                  <input
-                    id="faculty-name"
-                    name="fullName"
-                    className="input"
-                    placeholder="Dela Cruz, Juan P."
-                    required
-                  />
-                  <p className="mt-1 text-xs text-muted">
-                    New faculty members are automatically registered under CET.
-                  </p>
-                </ActionForm>
-              </div>
-            </details>
-          ) : null}
-
-          <ScrollArea className="rounded-lg border border-line" label="Faculty list">
-            <SortableTable className="data-table min-w-[20rem]" label="Faculty">
-              <caption className="visually-hidden">Faculty</caption>
-              <thead>
-                <tr>
-                  <th scope="col">
-                    <button type="button">Name</button>
-                  </th>
-                  <th scope="col">
-                    <button type="button">Department</button>
-                  </th>
-                  <th scope="col">
-                    <button type="button">Status</button>
-                  </th>
-                  {canManage ? <th scope="col" aria-label="Actions"></th> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {faculty.map((f) => {
-                  const refCount =
-                    f._count.slots + f._count.customSelections + f._count.sheetCustomFaculty;
-                  const deleteConfirm =
-                    refCount > 0
-                      ? `${f.fullName} is referenced by schedule or attendance history. They will be deactivated (not deleted) so all historical records are preserved. Continue?`
-                      : `Delete ${f.fullName}? They have no schedule or attendance records. This cannot be undone.`;
-                  return (
-                    <tr key={f.id} className={f.active ? "" : "text-muted"}>
-                      <td>{f.fullName}</td>
-                      <td className="whitespace-nowrap text-xs font-medium text-navy">
-                        {f.department?.code ?? "Unassigned"}
-                      </td>
-                      <td>{f.active ? "Active" : "Inactive"}</td>
-                      {canManage ? (
-                        <td className="whitespace-nowrap align-top">
-                          <div className="flex flex-wrap items-center gap-1">
-                            <ActionButton
-                              action={toggleFaculty}
-                              label={f.active ? "Deactivate" : "Activate"}
-                              fields={{ id: f.id }}
-                              confirm={
-                                f.active
-                                  ? `Deactivate ${f.fullName}? They stay in the roster and all history is preserved.`
-                                  : `Reactivate ${f.fullName}?`
-                              }
-                            />
-                            <details className="inline-block align-middle">
-                              <summary className="btn btn-sm cursor-pointer list-none">
-                                Rename
-                              </summary>
-                              <div className="mt-1">
-                                <ActionForm
-                                  action={updateFacultyName}
-                                  submitLabel="Save name"
-                                  className="flex flex-wrap items-center gap-1"
-                                >
-                                  <input type="hidden" name="id" value={f.id} />
-                                  <input
-                                    name="fullName"
-                                    defaultValue={f.fullName}
-                                    className="input h-8 w-56"
-                                    aria-label={`New name for ${f.fullName}`}
-                                    required
-                                  />
-                                </ActionForm>
-                              </div>
-                            </details>
-                            <ActionButton
-                              action={deleteFaculty}
-                              label="Delete"
-                              variant="danger"
-                              fields={{ id: f.id }}
-                              confirm={deleteConfirm}
-                              title={`Delete ${f.fullName}`}
-                            />
-                          </div>
-                        </td>
-                      ) : null}
-                    </tr>
-                  );
-                })}
-                {faculty.length === 0 ? (
-                  <tr>
-                    <td colSpan={canManage ? 4 : 3} className="text-center text-muted">
-                      {fq ? "No faculty match your search." : "No faculty yet."}
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </SortableTable>
-          </ScrollArea>
-        </section>
+        <FacultyManager
+          faculty={faculty}
+          canManage={canManage}
+          fq={fq}
+          duplicates={duplicates}
+          hiddenParams={{ cq, rq, tab }}
+        />
       ) : null}
 
       {tab === "programs" ? (
-        <section className="card min-w-0 space-y-4">
-          <h2 className="section-title">CET Programs ({courses.length})</h2>
-          <p className="text-xs text-muted">
-            Academic programs under the College of Engineering and Technology.
-          </p>
-          <SearchForm
-            action="/master"
-            name="cq"
-            defaultValue={cq}
-            placeholder="Search program code or name..."
-            hidden={{ fq, rq, tab }}
-          />
-          {canManage ? (
-            <details className="rounded-lg border border-line">
-              <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-navy">
-                Add program
-              </summary>
-              <div className="border-t border-line p-3">
-                <ActionForm action={createCourse} submitLabel="Add program" resetOnSuccess>
-                  <label className="label req" htmlFor="course-code">
-                    Program code
-                  </label>
-                  <input id="course-code" name="code" className="input" placeholder="BSIT" required />
-                  <label className="label mt-2" htmlFor="course-name">
-                    Name (optional)
-                  </label>
-                  <input
-                    id="course-name"
-                    name="name"
-                    className="input"
-                    placeholder="Bachelor of Science in Information Technology"
-                  />
-                </ActionForm>
-              </div>
-            </details>
-          ) : null}
-
-          <ScrollArea className="rounded-lg border border-line" label="Programs list">
-            <SortableTable className="data-table min-w-[34rem]" label="Programs">
-              <caption className="visually-hidden">Programs</caption>
-              <thead>
-                <tr>
-                  <th scope="col">
-                    <button type="button">Code</button>
-                  </th>
-                  <th scope="col">
-                    <button type="button">Name</button>
-                  </th>
-                  <th scope="col">
-                    <button type="button">Department</button>
-                  </th>
-                  {canManage ? <th scope="col" aria-label="Actions"></th> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {courses.map((c) => (
-                  <tr key={c.id}>
-                    <td className="font-medium text-navy">{c.code}</td>
-                    <td>{c.name}</td>
-                    <td className="whitespace-nowrap text-xs">CET</td>
-                    {canManage ? (
-                      <td className="whitespace-nowrap">
-                        <ActionButton
-                          action={deleteCourse}
-                          label="Delete"
-                          variant="danger"
-                          fields={{ id: c.id }}
-                          confirm={`Delete program ${c.code}? This cannot be undone.`}
-                          title={`Delete program ${c.code}`}
-                        />
-                      </td>
-                    ) : null}
-                  </tr>
-                ))}
-                {courses.length === 0 ? (
-                  <tr>
-                    <td colSpan={canManage ? 4 : 3} className="text-center text-muted">
-                      {cq ? "No programs match your search." : "No programs yet."}
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </SortableTable>
-          </ScrollArea>
-        </section>
+        <ProgramsManager
+          courses={courses}
+          canManage={canManage}
+          cq={cq}
+          hiddenParams={{ fq, rq, tab }}
+        />
       ) : null}
 
       {tab === "rooms" ? (
-        <section className="card min-w-0 space-y-4">
-          <h2 className="section-title">Rooms ({rooms.length})</h2>
-          <SearchForm
-            action="/master"
-            name="rq"
-            defaultValue={rq}
-            placeholder="Search room code..."
-            hidden={{ fq, cq, tab }}
-          />
-          {canManage ? (
-            <details className="rounded-lg border border-line">
-              <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-navy">
-                Add room
-              </summary>
-              <div className="border-t border-line p-3">
-                <ActionForm action={createRoom} submitLabel="Add room" resetOnSuccess>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="label req" htmlFor="room-code">
-                        Room code
-                      </label>
-                      <input
-                        id="room-code"
-                        name="code"
-                        className="input"
-                        placeholder="EMM302"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label className="label" htmlFor="room-type">
-                        Type
-                      </label>
-                      <select id="room-type" name="type" className="input" defaultValue="PHYSICAL">
-                        <option value="PHYSICAL">Physical</option>
-                        <option value="ONLINE">Online</option>
-                        <option value="TBA">TBA</option>
-                      </select>
-                    </div>
-                  </div>
-                </ActionForm>
-              </div>
-            </details>
-          ) : null}
-
-          <ScrollArea className="rounded-lg border border-line" label="Rooms list">
-            <SortableTable className="data-table min-w-[20rem]" label="Rooms">
-              <caption className="visually-hidden">Rooms</caption>
-              <thead>
-                <tr>
-                  <th scope="col">
-                    <button type="button">Code</button>
-                  </th>
-                  <th scope="col">
-                    <button type="button">Type</button>
-                  </th>
-                  {canManage ? <th scope="col" aria-label="Actions"></th> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {rooms.map((r) => (
-                  <tr key={r.id}>
-                    <td className="font-medium">{r.code}</td>
-                    <td>{r.type}</td>
-                    {canManage ? (
-                      <td>
-                        <ActionButton
-                          action={deleteRoom}
-                          label="Delete"
-                          variant="danger"
-                          fields={{ id: r.id }}
-                          confirm={`Delete room ${r.code}?`}
-                        />
-                      </td>
-                    ) : null}
-                  </tr>
-                ))}
-                {rooms.length === 0 ? (
-                  <tr>
-                    <td colSpan={canManage ? 3 : 2} className="text-center text-muted">
-                      {rq ? "No rooms match your search." : "No rooms yet."}
-                    </td>
-                  </tr>
-                ) : null}
-              </tbody>
-            </SortableTable>
-          </ScrollArea>
-        </section>
+        <RoomsManager
+          rooms={rooms}
+          canManage={canManage}
+          rq={rq}
+          hiddenParams={{ fq, cq, tab }}
+        />
       ) : null}
     </div>
   );
