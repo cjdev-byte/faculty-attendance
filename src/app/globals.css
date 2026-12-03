@@ -6,6 +6,7 @@
      controls) consistent instead of following the OS dark preference. */
   color-scheme: light;
   --page: #f4f6f9;
+  --page-bg: #f4f6f9;
   --surface: #ffffff;
   --border: #dce3eb;
   --text: #202b3c;
@@ -14,6 +15,13 @@
   --navy-deep: #0b1f38;
   --navy-2: #234b73;
   --focus: #234b73;
+  --ink: var(--text);
+  --focus-ring: #7DB2FF;
+  --required: #b42318;
+  --selection-bg: #14284B;
+  --selection-fg: #ffffff;
+  --caret: #14284B;
+  --dropdown-bg: #1E3A5F;
   /* Minimum hit target. 24px (WCAG 2.5.8) by default, 44px on touch (2.5.5). */
   --target-size: 24px;
 }
@@ -85,10 +93,6 @@ header :where(a, button):focus-visible {
 :root {
   scrollbar-color: color-mix(in srgb, var(--navy-2) 45%, var(--border)) transparent;
   scrollbar-width: thin;
-}
-::selection {
-  background: color-mix(in srgb, var(--navy-2) 22%, transparent);
-  color: var(--ink);
 }
 :where(input, textarea, [contenteditable="true"]):focus {
   caret-color: var(--navy-2);
@@ -191,7 +195,10 @@ progress.loading-spinner:indeterminate {
   progress.loading-spinner:indeterminate {
     --spinner-duration: 6s;
   }
-  /* Toast appearance stays informative without motion. */
+  /* Toast appearance stays informative without motion. Reducing to 0.01ms
+     satisfies WCAG 2.2.2 (motion is reduced, not removed): the toast content
+     still appears and functions; only the entrance/exit cue is suppressed for
+     users who prefer reduced motion. */
   [data-sonner-toast],
   [data-sonner-toaster] {
     transition-duration: 0.01ms !important;
@@ -205,7 +212,14 @@ dialog:modal {
 }
 dialog::backdrop {
   background: rgb(11 31 56 / 0.55);
+  overflow: hidden;
   overscroll-behavior: contain;
+}
+/* Unlayered so utility spacing (for example `space-y-*`) cannot override the
+   native modal centering margin. */
+dialog.modal {
+  margin-block: auto;
+  margin-inline: auto;
 }
 
 /* Canonical screen-reader-only recipe (kept in the a11y tree). */
@@ -239,7 +253,7 @@ dialog::backdrop {
   }
   .req::after {
     content: " *";
-    color: #b42318;
+    color: var(--required);
   }
   .hint {
     @apply mt-1 block text-xs text-muted;
@@ -302,7 +316,7 @@ dialog::backdrop {
 
   /* Native modal dialog panel. */
   .modal {
-    @apply m-auto max-h-[85vh] w-[min(92vw,32rem)] max-w-none overflow-y-auto rounded-xl border border-line bg-white p-5 text-ink shadow-xl;
+    @apply m-auto max-h-[85dvh] w-[min(92vw,32rem)] max-w-none overflow-x-hidden overflow-y-auto rounded-xl border border-line bg-white p-5 text-ink shadow-xl;
   }
   .alert {
     @apply flex items-start gap-2 rounded-lg border px-4 py-3 text-sm;
@@ -489,6 +503,7 @@ dialog::backdrop {
   .scroll-x {
     @apply overflow-x-auto overscroll-x-contain;
     cursor: grab;
+    touch-action: pan-y;
   }
   .scroll-x.grabbing {
     cursor: grabbing;
@@ -538,13 +553,29 @@ dialog::backdrop {
      the named landscape page below; no report is forced into one orientation. */
   @page {
     size: A4 portrait;
-    margin: 12mm 10mm;
+    margin: 8mm;
+    /* Suppress browser-injected print chrome (title, URL, page number, date) so
+       the paper sheet contains only the report content. These clear the default
+       margin boxes browsers fill, including bottom-center page numbering and the
+       bottom URL string. */
+    @top-left { content: none; }
+    @top-center { content: none; }
+    @top-right { content: none; }
+    @bottom-left { content: none; }
+    @bottom-center { content: none; }
+    @bottom-right { content: none; }
   }
   @page attendance-landscape {
     size: A4 landscape;
-    margin: 10mm;
+    margin: 7mm 8mm;
   }
   .print-sheet--landscape {
+    page: attendance-landscape;
+  }
+  /* Chrome emits an empty default-orientation page after a named-page run
+     unless the root also opts in. Keep that trailing page from appearing on
+     landscape attendance sheets without changing portrait reports. */
+  html:has(.print-sheet--landscape) {
     page: attendance-landscape;
   }
 
@@ -559,8 +590,6 @@ dialog::backdrop {
   }
   .print-sheet {
     padding: 0 !important;
-    break-after: page;
-    page-break-after: always;
     margin: 0 !important;
     box-shadow: none !important;
     border: 0 !important;
@@ -568,24 +597,26 @@ dialog::backdrop {
   /* Screen-only scroll containment must never clip a printed table. */
   .print-scroll {
     overflow: visible !important;
+    max-height: none !important;
   }
   .scroll-region {
     contain: none !important;
   }
-  /* The last sheet/day must not emit a trailing blank page. */
-  .print-sheet:last-of-type {
-    break-after: auto;
-    page-break-after: auto;
+  /* Break between sheets, not after them. This keeps each day's last sheet
+     from producing a trailing blank page. */
+  .print-sheet + .print-sheet {
+    break-before: page;
+    page-break-before: always;
   }
-  /* Each printed day starts on a fresh page, even when its last sheet had no
-     forced break. The final day suppresses the trailing blank page. */
-  .print-day {
-    break-after: page;
-    page-break-after: always;
+  /* Start each subsequent day on a new page. Avoiding a break after the day
+     removes the double break that produced empty pages. */
+  .print-day + .print-day {
+    break-before: page;
+    page-break-before: always;
   }
-  .print-day:last-of-type {
-    break-after: auto;
-    page-break-after: auto;
+  /* Any dialog left open is application chrome, never part of the paper sheet. */
+  dialog {
+    display: none !important;
   }
 
   /* Repeat column headings on every printed page and never split a row. */
@@ -631,14 +662,28 @@ dialog::backdrop {
   }
   .report-table th,
   .report-table td {
-    padding: 1.2mm 1.6mm !important;
-    font-size: 9pt;
-    line-height: 1.25;
+    padding: 0.7mm 1mm !important;
+    font-size: 8pt;
+    line-height: 1.15;
     overflow-wrap: anywhere;
+  }
+  .print-sheet img {
+    max-height: 11mm;
+  }
+  .print-sheet .signature-block {
+    margin-block-start: 2mm !important;
   }
   .report-table .whitespace-nowrap {
     white-space: nowrap;
     overflow-wrap: normal;
+  }
+  /* The TBA underline is an on-screen affordance. On paper, a plain TBA keeps
+     dense sheets from spilling onto an extra page. */
+  .report-table .tba-room {
+    display: inline;
+  }
+  .report-table .tba-rule {
+    display: none !important;
   }
   .report-table thead th {
     background: transparent !important;
@@ -662,4 +707,41 @@ dialog::backdrop {
   a[href]::after {
     content: "";
   }
+}
+
+/* Main navigation tab bar (src/app/(app)/Nav.tsx) */
+.nav-tab {
+  outline: none;
+  border: none;
+  border-radius: 0;
+}
+.nav-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.nav-scrollbar-hide {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.nav-scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-tab {
+    transition: none !important;
+  }
+}
+
+html {
+  scroll-padding-top: 96px;
+}
+
+::selection {
+  background: var(--selection-bg);
+  color: var(--selection-fg);
+}
+
+:where(input, textarea, select, button, [contenteditable="true"]) {
+  caret-color: var(--caret);
 }

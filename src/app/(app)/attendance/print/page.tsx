@@ -26,18 +26,35 @@ import {
 import { attendanceSignatureScopeKey, getSignatureValues } from "@/lib/print-signature";
 import {
   buildSheetKey,
+  customFacultyCourseForScheduledSlot,
   getCustomFacultyForSheet,
   getExcludedFacultyIdsForSheet,
 } from "@/lib/custom-sheet-faculty";
-import { getQualifiedFacultyIdsForCourse } from "@/lib/subject-classification";
 import { weekdayOfDate } from "@/lib/schedule-query";
 import { termWhere } from "@/lib/terms";
+import { CET_COLLEGE_CODE, canonicalProgramCode, displayProgramCode } from "@/lib/college-catalog";
+import {
+  cetFacultyWhere,
+  facultyWhereForDepartment,
+  filterCetFacultySlots,
+  isCetFaculty,
+} from "@/lib/cet-faculty";
+import {
+  countExcludedMinorSlots,
+  filterProgramSlots,
+  isMajorSlot,
+  isProgramRosterFaculty,
+  resolveProgramFaculty,
+  type ProgramFacultyResolution,
+} from "@/lib/program-faculty";
 import { AttendanceSheets, type SheetCourse } from "../AttendanceSheets";
 import { AttendancePicker } from "../AttendancePicker";
+import { GenerateButton } from "../GenerateButton";
 import { PrintButton } from "../PrintButton";
 import { PrintPageSelector } from "../PrintPageSelector";
 import { AutoPrint } from "../AutoPrint";
 import { SignatureFab } from "../SignatureFab";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { PersistForm } from "../../PersistForm";
 import { CustomFacultySearch } from "../CustomFacultySearch";
 import { ExcludedFacultyBanner } from "../ExcludedFacultyBanner";
@@ -56,6 +73,7 @@ type DaySheet = {
   reviewSlots: SlotRow[];
   customFaculty: Awaited<ReturnType<typeof getCustomFacultyForSheet>>;
   excludedFaculty: { id: number; fullName: string }[];
+  nonSolidManualAdds: { program: string; fullName: string }[];
   slotsByCourse: {
     course: SheetCourse;
     slots: SheetSlot[];
@@ -63,6 +81,7 @@ type DaySheet = {
   totalPages: number;
   renderedHours: number;
   meetings: number;
+  minorSlotsExcluded: number;
   failed: { code: string; problems: string[] }[];
 };
 
@@ -112,7 +131,9 @@ export default async function PrintPage({
 
   // `department` is the department-first scope. `college` is accepted for old
   // bookmarks and is treated as the same department selection.
-  const department = (params.department ?? params.college ?? "CET").trim() || "CET";
+  // Printing is CET-only. Saved filters and hand-edited department/college
+  // parameters cannot widen the faculty roster to another department.
+  const department: string = CET_COLLEGE_CODE;
 
   const [allCourses, collegeOptions, settings, activeTerm, periods] = await Promise.all([
     getCourses(),
@@ -155,30 +176,31 @@ export default async function PrintPage({
   const excludedNotice = clamped?.reason ?? null;
   const boundaryWarning = periodRangeWarning(period, rangeStart, rangeEnd);
 
-  // Course/program selection is primary (Rule A & B).
-  // When a college/department is selected, retrieve its associated programs through the existing
-  // Course-to-College database relationship without hardcoding.
-  let targetCourses = allCourses;
-  if (department) {
-    if (department === "unassigned") {
-      targetCourses = allCourses.filter((c) => c.collegeId == null);
-    } else {
-      targetCourses = allCourses.filter(
-        (c) => c.college?.code.toUpperCase() === department.toUpperCase(),
-      );
-    }
-  }
+  // CET is the only attendance scope. Programs are loaded through the existing
+  // Course-to-College relationship; a hand-edited college parameter is ignored.
+  let targetCourses = allCourses.filter(
+    (c) => c.college?.code.toUpperCase() === department.toUpperCase(),
+  );
 
   const rawPrograms = params.programs;
   if (rawPrograms !== undefined) {
-    const requestedCodes = (Array.isArray(rawPrograms) ? rawPrograms : [rawPrograms]).filter(Boolean);
-    if (requestedCodes.length > 0) {
-      targetCourses = targetCourses.filter((c) => requestedCodes.includes(c.code));
+    const requestedKeys = new Set(
+      (Array.isArray(rawPrograms) ? rawPrograms : [rawPrograms])
+        .filter(Boolean)
+        .map((code) => canonicalProgramCode(code)),
+    );
+    if (requestedKeys.size > 0) {
+      targetCourses = targetCourses.filter((c) =>
+        requestedKeys.has(canonicalProgramCode(c.code)),
+      );
     }
   }
 
   const selectedCourses = targetCourses;
   const selectedCodes = selectedCourses.map((c) => c.code);
+  const classification: ProgramFacultyResolution = await resolveProgramFaculty({
+    term: selectedTerm,
+  });
 
   // Load every requested day. Each query is scoped to the selected term, so a
   // sheet can never mix schedules from another school year or semester.
@@ -201,7 +223,7 @@ export default async function PrintPage({
     const excludedFacultyRows =
       excludedIds.size > 0
         ? await prisma.faculty.findMany({
-            where: { id: { in: Array.from(excludedIds) } },
+            where: { id: { in: Array.from(excludedIds) }, ...cetFacultyWhere() },
             select: { id: true, fullName: true },
           })
         : [];
@@ -214,13 +236,12 @@ export default async function PrintPage({
           selectedTerm,
         );
 
-    // Filter out faculty members who were explicitly excluded from this sheet
-    const activeSlots = rawSlots.filter(
-      (s) => s.facultyId == null || !excludedIds.has(s.facultyId),
+    // Slots without an instructor stay in the review warning. Every slot with
+    // an instructor must pass the authoritative CET roster gate.
+    const reviewSlots = rawSlots.filter((s) => s.facultyId == null);
+    const slots = filterCetFacultySlots(rawSlots).filter(
+      (s) => s.facultyId != null && !excludedIds.has(s.facultyId),
     );
-
-    const reviewSlots = activeSlots.filter((s) => s.facultyId == null);
-    const slots = activeSlots.filter((s) => s.facultyId != null);
 
     const overrides = holiday
       ? []
@@ -247,27 +268,12 @@ export default async function PrintPage({
       }
     >();
 
-    // Major-Subject-Based Faculty Identification (Rule B):
-    // For each course, evaluate which instructors automatically qualify based on
-    // teaching at least one Major/Professional subject in this course.
-    const manuallyAddedIds = new Set(customEntries.map((c) => c.facultyId));
-
+    // With a reliable snapshot, only SOLID faculty and MAJOR subjects for each
+    // program appear. Without a snapshot, keep the CET-roster fallback.
     for (const course of selectedCourses) {
-      const courseSlots = slots.filter((s) => s.courseId === course.id);
-      const qualifiedFacultyIds = getQualifiedFacultyIdsForCourse(
-        courseSlots,
-        course.code,
-        {
-          manuallyAddedFacultyIds: manuallyAddedIds,
-          excludedFacultyIds: excludedIds,
-        },
-      );
+      const facultySlots = filterProgramSlots(slots, course.code, classification);
 
-      const qualifiedSlots = courseSlots.filter(
-        (s) => s.facultyId != null && qualifiedFacultyIds.has(s.facultyId),
-      );
-
-      if (qualifiedSlots.length > 0 || selectedCourses.length === 1) {
+      if (facultySlots.length > 0 || selectedCourses.length === 1) {
         grouped.set(course.id, {
           course: {
             id: course.id,
@@ -275,7 +281,7 @@ export default async function PrintPage({
             name: course.name,
             collegeName: course.college?.name ?? null,
           },
-          slots: qualifiedSlots.map((slot) => ({
+          slots: facultySlots.map((slot) => ({
             id: slot.id,
             cn: slot.cn,
             subject: slot.subject,
@@ -292,7 +298,9 @@ export default async function PrintPage({
     }
 
     // Retrieve schedule slots and room information for manually added custom faculty
-    const customFacultyIds = customEntries.map((c) => c.facultyId);
+    const cetCustomEntries = customEntries.filter((entry) => isCetFaculty(entry.faculty));
+    const nonSolidManualAdds: { program: string; fullName: string }[] = [];
+    const customFacultyIds = cetCustomEntries.map((c) => c.facultyId);
     const weekday = weekdayOfDate(date);
     const [customRawSlots, customOverrides] = await Promise.all([
       customFacultyIds.length && !holiday
@@ -300,6 +308,7 @@ export default async function PrintPage({
             where: {
               facultyId: { in: customFacultyIds },
               weekday,
+              faculty: cetFacultyWhere(),
               ...termWhere(selectedTerm),
             },
             include: {
@@ -321,17 +330,33 @@ export default async function PrintPage({
           })
         : Promise.resolve([]),
     ]);
-    const customOverrideBySlot = new Map(customOverrides.map((o) => [o.slotId, o.roomOverride!]));
+    const cetCustomRawSlots = filterCetFacultySlots(customRawSlots);
+    const cetCustomSlotIds = new Set(cetCustomRawSlots.map((s) => s.id));
+    const customOverrideBySlot = new Map(
+      customOverrides
+        .filter((o) => cetCustomSlotIds.has(o.slotId))
+        .map((o) => [o.slotId, o.roomOverride!]),
+    );
 
-    for (const customEntry of customEntries) {
+    for (const customEntry of cetCustomEntries) {
       const faculty = customEntry.faculty;
-      const fSlots = customRawSlots.filter((s) => s.facultyId === faculty.id);
+      // Custom-faculty slots are filtered to programs on this sheet.
+      const sheetCourseIds = new Set(selectedCourses.map((c) => c.id));
+      const allFSlots = cetCustomRawSlots.filter(
+        (s) => s.facultyId === faculty.id && sheetCourseIds.has(s.courseId),
+      );
+      const fSlots = allFSlots.filter((s) => isMajorSlot(classification, s));
 
       if (fSlots.length > 0) {
-        // Faculty has real scheduled slots on this day
         for (const slot of fSlots) {
-          const courseId = customEntry.courseId ?? slot.courseId;
-          const course = customEntry.course ?? slot.course;
+          const { courseId, course } = customFacultyCourseForScheduledSlot(customEntry, slot);
+          if (!sheetCourseIds.has(courseId)) continue;
+          const programCode =
+            "code" in course && typeof course.code === "string" ? course.code : "";
+          if (!isProgramRosterFaculty(faculty, programCode, classification)) {
+            nonSolidManualAdds.push({ program: programCode, fullName: faculty.fullName });
+            continue;
+          }
           const collegeName =
             "college" in course && course.college ? course.college.name : null;
           if (!grouped.has(courseId)) {
@@ -363,6 +388,11 @@ export default async function PrintPage({
             existingSlot.isCustom = true;
           }
         }
+      } else if (allFSlots.length > 0) {
+        // Every scheduled class for this manually added faculty member is a
+        // SHARED/REVIEW subject, so strict mode keeps them off the sheet.
+        const programCode = allFSlots[0].course.code;
+        nonSolidManualAdds.push({ program: programCode, fullName: faculty.fullName });
       } else {
         // Faculty has no schedule on this day: display empty cells rather than inventing a room
         let targetCourseId = customEntry.courseId;
@@ -375,27 +405,31 @@ export default async function PrintPage({
             }
           : null;
 
-        if (!targetCourseId && grouped.size > 0) {
-          const first = Array.from(grouped.values())[0];
-          targetCourseId = first.course.id;
-          targetCourse = first.course;
+        // Never invent a program outside the sheet scope.
+        if (targetCourseId != null && !sheetCourseIds.has(targetCourseId)) {
+          targetCourseId = null;
+          targetCourse = null;
         }
 
-        if (!targetCourseId) {
-          const fallback = selectedCourses[0] ?? allCourses[0];
-          if (fallback) {
-            targetCourseId = fallback.id;
-            targetCourse = {
-              id: fallback.id,
-              code: fallback.code,
-              name: fallback.name,
-              collegeName:
-                "college" in fallback && fallback.college ? fallback.college.name : null,
-            };
-          }
+        if (!targetCourseId && selectedCourses.length === 1) {
+          const only = selectedCourses[0];
+          targetCourseId = only.id;
+          targetCourse = {
+            id: only.id,
+            code: only.code,
+            name: only.name,
+            collegeName: only.college?.name ?? null,
+          };
         }
 
         if (targetCourseId && targetCourse) {
+          if (!isProgramRosterFaculty(faculty, targetCourse.code, classification)) {
+            nonSolidManualAdds.push({
+              program: targetCourse.code,
+              fullName: faculty.fullName,
+            });
+            continue;
+          }
           if (!grouped.has(targetCourseId)) {
             grouped.set(targetCourseId, {
               course: targetCourse,
@@ -444,10 +478,12 @@ export default async function PrintPage({
       sheetKey: daySheetKey,
       holidayLabel: holiday?.label ?? null,
       reviewSlots,
-      customFaculty: customEntries,
+      customFaculty: cetCustomEntries,
       excludedFaculty: excludedFacultyRows,
+      nonSolidManualAdds,
       slotsByCourse,
       totalPages,
+      minorSlotsExcluded: countExcludedMinorSlots(rawSlots, classification),
       renderedHours: reconciliations.reduce((n, r) => n + r.result.renderedHours, 0),
       meetings: reconciliations.reduce((n, r) => n + r.result.expectedMeetings, 0),
       failed,
@@ -455,6 +491,7 @@ export default async function PrintPage({
   }
 
   const totalPages = Math.max(1, days.reduce((n, day) => n + day.totalPages, 0));
+  const minorSlotsExcluded = days.reduce((n, day) => n + day.minorSlotsExcluded, 0);
   const requestedPage = Number(params.page);
   const validPage =
     Number.isInteger(requestedPage) && requestedPage >= 1 && requestedPage <= totalPages
@@ -477,7 +514,11 @@ export default async function PrintPage({
         })
       : Promise.resolve([]),
     prisma.attendanceSession.count({
-      where: { date: { in: dates }, status: "SAVED" },
+      where: {
+        date: { in: dates },
+        status: "SAVED",
+        courseId: { in: selectedCourses.map((c) => c.id) },
+      },
     }),
   ]);
   const existingPresent = existingRows.filter((r) => r.present === true).length;
@@ -485,14 +526,9 @@ export default async function PrintPage({
   const existingUnencoded = existingRows.filter((r) => r.present === null).length;
   const existingTotal = existingRows.length;
 
-  const facultyInDepartment = department
-    ? await prisma.faculty.count({
-        where:
-          department === "unassigned"
-            ? { departmentId: null }
-            : { department: { code: department } },
-      })
-    : null;
+  const facultyInDepartment = await prisma.faculty.count({
+    where: { active: true, ...facultyWhereForDepartment(department) },
+  });
   const scheduledFaculty = new Set(
     days.flatMap((day) =>
       day.slotsByCourse.flatMap((entry) =>
@@ -524,7 +560,7 @@ export default async function PrintPage({
       ? "Programs without a college"
       : `${collegeCode} — ${collegeOptions.colleges.find((c) => c.code === collegeCode)?.name ?? ""}`
     : selectedCodes.length > 0 && selectedCodes.length < allCourses.length
-      ? `Programs: ${selectedCodes.join(", ")}`
+      ? `Programs: ${selectedCodes.map(displayProgramCode).join(", ")}`
       : "All colleges / all programs";
 
   const years = Array.from(new Set(periods.map((p) => p.schoolYear)));
@@ -537,21 +573,23 @@ export default async function PrintPage({
 
   return (
     <div className="space-y-5 pb-28 print:pb-0">
-      <div className="no-print flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="page-title">Daily Attendance Sheet</h1>
-          <p className="page-subtitle">
+      <PageHeader
+        className="no-print"
+        title="Daily Attendance Sheet"
+        subtitle={
+          <>
             {selectedTerm.schoolYear} · {selectedTerm.semester}
             {period?.startDate && period.endDate
               ? ` · ${formatISODate(period.startDate)} to ${formatISODate(period.endDate)}`
               : " · semester dates not configured"}
-          </p>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <PersistForm
         storageKey="fa:filter:attendance-print"
         className="no-print card space-y-4"
+        action="/attendance/print"
       >
         <div className="flex flex-wrap items-end gap-3">
           <div>
@@ -617,9 +655,7 @@ export default async function PrintPage({
           />
 
           <div className="ml-auto flex items-center gap-2">
-            <button type="submit" className="btn btn-primary">
-              Generate
-            </button>
+            <GenerateButton />
             <Link href="/attendance/encode" className="btn">
               Go to encoding
             </Link>
@@ -641,10 +677,16 @@ export default async function PrintPage({
         {rangeDays > 1 ? ` to ${formatLong(rangeEnd)}` : ""} ·{" "}
         {days.reduce((n, day) => n + day.slotsByCourse.length, 0)} program sheet(s) with{" "}
         {days.reduce((n, day) => n + day.meetings, 0)} scheduled faculty meeting(s).{" "}
-        {department
-          ? "Faculty membership is taken from the registered department; student programs do not decide who appears."
-          : ""}
+        Faculty membership comes from the CET roster and each program&apos;s SOLID
+        classification; a slot&apos;s own Course column decides which program it belongs to.
       </p>
+
+      {minorSlotsExcluded > 0 ? (
+        <div className="no-print rounded-md border border-line bg-white px-3 py-2 text-xs" role="status">
+          {minorSlotsExcluded} minor slot{minorSlotsExcluded === 1 ? "" : "s"} excluded from these
+          program sheets.
+        </div>
+      ) : null}
 
       {excludedNotice ? (
         <div className="no-print rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -655,6 +697,12 @@ export default async function PrintPage({
       {boundaryWarning ? (
         <div className="no-print rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           {boundaryWarning}
+        </div>
+      ) : null}
+
+      {classification.notice ? (
+        <div className="no-print alert alert-warn" role="status">
+          {classification.notice}
         </div>
       ) : null}
 
@@ -671,9 +719,9 @@ export default async function PrintPage({
             Department scope notes
           </summary>
           <div className="border-t border-line px-3 py-2">
-            {department === "unassigned"
-              ? "Showing faculty whose department has not been reviewed yet. Assign a department on Master Data to include them in a department sheet."
-              : "Faculty with no registered department are never silently added to this department. Assign them on Master Data after review."}
+            Only faculty officially assigned to CET appear on these sheets, and only when the
+            classification marks them SOLID for the sheet&apos;s program. SHARED or unreviewed
+            subjects are excluded from the program sheet and reported above.
           </div>
         </details>
       ) : null}
@@ -841,6 +889,14 @@ export default async function PrintPage({
                     )}
                   </span>
                 ))}
+              </div>
+            ) : null}
+            {day.nonSolidManualAdds.length > 0 ? (
+              <div className="no-print alert alert-warn" role="status">
+                <strong>Non-SOLID manual additions flagged (not added to the sheet):</strong>{" "}
+                {day.nonSolidManualAdds
+                  .map((row) => `${row.fullName} (${row.program})`)
+                  .join(", ")}
               </div>
             ) : null}
             {days.length > 1 ? (

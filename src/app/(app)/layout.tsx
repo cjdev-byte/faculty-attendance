@@ -1,80 +1,101 @@
 import { requireUser, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
-import { logoutAction } from "@/app/login/actions";
-import { getSettings } from "@/lib/settings";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Nav, type NavItem } from "./Nav";
+import { Nav, type NavItem, type NavLink } from "./Nav";
+import { UserMenu } from "@/components/ui/UserMenu";
 import logo1 from "@/app/logo/logo1.png";
 import logo2 from "@/app/logo/logo2.png";
+import {
+  LayoutDashboard,
+  Edit3,
+  Printer,
+  BarChart3,
+  Clock,
+  Database,
+  Calendar as CalendarIcon,
+  Settings as SettingsIcon,
+  Users as UsersIcon,
+  ShieldAlert,
+} from "lucide-react";
+
+const ICON = "w-4 h-4 shrink-0";
+
+function link(href: string, label: string, group?: string, icon?: React.ReactNode): NavItem {
+  return { href, label, ...(group ? { group } : {}), ...(icon ? { icon } : {}) };
+}
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
-  const settings = await getSettings();
 
-  const items: NavItem[] = [{ href: "/dashboard", label: "Dashboard" }];
-  if (hasPermission(user, PERMISSIONS.ATTENDANCE_PRINT))
-    items.push({ href: "/attendance/print", label: "Print Sheet" });
+  const items: NavItem[] = [
+    link("/dashboard", "Dashboard", "A", <LayoutDashboard className={ICON} />),
+  ];
+
   if (hasPermission(user, PERMISSIONS.ATTENDANCE_ENCODE))
-    items.push({ href: "/attendance/encode", label: "Encode" });
-  if (hasPermission(user, PERMISSIONS.SCHEDULE_IMPORT))
-    items.push({ href: "/schedule/import", label: "Import Schedule" });
-  if (hasPermission(user, PERMISSIONS.FACULTY_VIEW))
-    items.push({ href: "/schedule", label: "Schedule" });
-  if (hasPermission(user, PERMISSIONS.FACULTY_VIEW))
-    items.push({ href: "/master", label: "Master Data" });
-
-  if (hasPermission(user, PERMISSIONS.CALENDAR_MANAGE))
-    items.push({ href: "/calendar", label: "Calendar" });
+    items.push(link("/attendance/encode", "Encode", "A", <Edit3 className={ICON} />));
+  if (hasPermission(user, PERMISSIONS.ATTENDANCE_PRINT))
+    items.push(link("/attendance/print", "Print", "A", <Printer className={ICON} />));
   if (hasPermission(user, PERMISSIONS.SUMMARY_VIEW))
-    items.push({ href: "/summary", label: "Summary" });
+    items.push(link("/summary", "Summary", "A", <BarChart3 className={ICON} />));
+
+  if (hasPermission(user, PERMISSIONS.FACULTY_VIEW))
+    items.push(link("/schedule", "Schedule", "B", <Clock className={ICON} />));
+  if (hasPermission(user, PERMISSIONS.FACULTY_VIEW))
+    items.push(link("/master", "Master Data", "B", <Database className={ICON} />));
+  if (hasPermission(user, PERMISSIONS.CALENDAR_MANAGE))
+    items.push(link("/calendar", "Calendar", "B", <CalendarIcon className={ICON} />));
+
+  const adminItems: NavLink[] = [];
   if (hasPermission(user, PERMISSIONS.SETTINGS_MANAGE))
-    items.push({ href: "/settings", label: "Settings" });
-  if (hasPermission(user, PERMISSIONS.SYSTEM_RESET))
-    items.push({ href: "/system-reset", label: "System Reset" });
+    adminItems.push({ href: "/settings", label: "Settings", icon: <SettingsIcon className={ICON} /> });
   if (hasPermission(user, PERMISSIONS.USERS_VIEW))
-    items.push({ href: "/users", label: "Users" });
+    adminItems.push({ href: "/users", label: "Users", icon: <UsersIcon className={ICON} /> });
   if (hasPermission(user, PERMISSIONS.AUDIT_VIEW))
-    items.push({ href: "/audit", label: "Audit" });
+    adminItems.push({ href: "/audit", label: "Audit", icon: <ShieldAlert className={ICON} /> });
+
+  if (adminItems.length > 0) {
+    items.push({
+      href: "/settings",
+      label: "Admin",
+      group: "C",
+      icon: <SettingsIcon className={ICON} />,
+      dropdown: adminItems,
+    });
+  }
 
   return (
     <TooltipProvider>
       <div className="min-h-screen">
-        <header className="no-print sticky top-0 z-40 border-b border-navy-deep bg-navy text-white shadow-sm">
-          <div className="mx-auto flex max-w-7xl flex-col gap-2 px-3 py-2 sm:px-4 sm:py-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-              <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-                <span className="flex items-center justify-center rounded-full bg-white p-1">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={logo1.src} alt="" className="h-8 w-8 object-contain sm:h-9 sm:w-9" />
-                </span>
-                <div className="min-w-0 leading-tight">
-                  <p className="truncate text-xs font-bold text-white sm:text-sm">
-                    {settings.school_header || "Faculty Attendance System"}
-                  </p>
-                  <p className="hidden truncate text-xs text-slate-300 sm:block">
-                    {settings.college_header}
-                  </p>
+        <header className="no-print sticky top-0 z-40 bg-navy text-white shadow-sm">
+          <div className="mx-auto max-w-7xl px-3 sm:px-4">
+            <div className="flex flex-col gap-1">
+              {/* Top row: 48px */}
+              <div className="h-12 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="flex items-center justify-center rounded-full bg-white p-1">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={logo1.src} alt="" loading="eager" className="h-6 w-6 object-contain sm:h-7 sm:w-7" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-white sm:text-sm leading-tight">
+                      RMMC · College of Engineering and Technology
+                    </p>
+                  </div>
+                  <span className="hidden items-center justify-center rounded-full bg-white p-1 sm:flex">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={logo2.src} alt="" loading="eager" className="h-6 w-6 object-contain" />
+                  </span>
                 </div>
-                <span className="hidden items-center justify-center rounded-full bg-white p-1 sm:flex">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={logo2.src} alt="" className="h-9 w-9 object-contain" />
-                </span>
+                <div className="flex items-center gap-2">
+                  <UserMenu user={user} />
+                </div>
               </div>
-              <div className="flex items-center gap-3 text-sm">
-                <span className="max-w-[9rem] truncate text-slate-200 sm:max-w-none">
-                  {user.name} <span className="text-slate-300">({user.roles.join(", ")})</span>
-                </span>
-                <form action={logoutAction}>
-                  <button
-                    type="submit"
-                    className="btn border-white/25 bg-white/10 text-white hover:bg-white/20"
-                  >
-                    Sign out
-                  </button>
-                </form>
+
+              {/* Tab row: 36px */}
+              <div className="h-9 flex items-center">
+                <Nav items={items} />
               </div>
             </div>
-            <Nav items={items} />
           </div>
         </header>
         <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
