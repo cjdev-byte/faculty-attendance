@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { displayProgramCode } from "@/lib/college-catalog";
 
 export type FilterProgram = { code: string; name: string | null };
 export type FilterCollege = { code: string; name: string; programs: FilterProgram[] };
@@ -68,7 +69,7 @@ export function CollegeCourseFilter({
           </option>
           {programs.map((p) => (
             <option key={p.code} value={p.code}>
-              {p.code}
+              {displayProgramCode(p.code)}
               {p.name ? ` — ${p.name}` : ""}
             </option>
           ))}

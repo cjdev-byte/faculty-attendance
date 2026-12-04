@@ -2,6 +2,16 @@ import { prisma } from "@/lib/prisma";
 import { eachDate, hoursOfRange } from "@/lib/dates";
 import { termWhere, type Term } from "@/lib/terms";
 import { classifyDay, countAttendanceStatuses } from "@/lib/attendance-status";
+import { CET_COLLEGE_CODE } from "@/lib/college-catalog";
+import {
+  cetFacultySlotWhere,
+  slotWhereForFacultyDepartment,
+} from "@/lib/cet-faculty";
+import {
+  countExcludedMinorSlots,
+  filterSlotsToProgramRosters,
+  type ProgramFacultyResolution,
+} from "@/lib/program-faculty";
 
 export type FacultySummary = {
   facultyId: number;
@@ -45,8 +55,11 @@ export type SummaryResult = {
   end: string;
   faculty: FacultySummary[];
   incomplete: IncompleteScope[];
+  /** SOLID roster slots hidden by strict mode because their subject is not MAJOR. */
+  minorSlotsExcluded: number;
   totals: {
     scheduledHours: number;
+    encodedScheduledHours: number;
     presentHours: number;
     absentHours: number;
     unencodedHours: number;
@@ -60,6 +73,7 @@ function iso(d: Date) {
 
 export type SummaryScope = {
   courseIds?: number[] | null;
+  programFaculty?: ProgramFacultyResolution | null;
   // Selected faculty department (College.code). Membership is taken from the
   // faculty roster, never from the program code or the students' course.
   departmentCode?: string | null;
@@ -69,10 +83,7 @@ export type SummaryScope = {
 // means faculty whose department has not been reviewed yet; it is a faculty
 // attribute and must never be treated as a program/course code.
 export function departmentSlotFilter(departmentCode: string | null | undefined) {
-  const code = (departmentCode ?? "").trim().toUpperCase();
-  if (!code) return {};
-  if (code === "UNASSIGNED") return { faculty: { departmentId: null } };
-  return { faculty: { department: { code } } };
+  return slotWhereForFacultyDepartment(departmentCode);
 }
 
 export async function buildSummary(
@@ -94,13 +105,20 @@ export async function buildSummary(
   const courseFilter = courseIds ? { in: courseIds } : undefined;
   const departmentCode = (scope?.departmentCode ?? "").trim().toUpperCase();
 
+  // buildSummary is CET-only by definition. The authoritative roster filter is
+  // always applied; any hand-edited non-CET department can only narrow it to an
+  // empty result, never widen the summary to another department.
+  const requestedDepartmentFilter = departmentSlotFilter(departmentCode);
   const slotFilter = {
     ...(courseIds ? { courseId: courseFilter } : {}),
-    ...departmentSlotFilter(departmentCode),
+    ...cetFacultySlotWhere(),
+    ...(departmentCode && departmentCode !== CET_COLLEGE_CODE
+      ? { AND: [requestedDepartmentFilter] }
+      : {}),
     ...termWhere(term),
   };
 
-  const [slots, holidays, attendance] = await Promise.all([
+  const [rawSlots, holidays, attendance] = await Promise.all([
     prisma.scheduleSlot.findMany({
       where: Object.keys(slotFilter).length ? slotFilter : undefined,
       include: {
@@ -119,6 +137,11 @@ export async function buildSummary(
       select: { slotId: true, date: true, hourStart: true, present: true, reason: true },
     }),
   ]);
+
+  // Defence in depth: even if a caller supplies a data source that ignores the
+  // where fragment, only roster-verified CET faculty can enter the summary.
+  const minorSlotsExcluded = countExcludedMinorSlots(rawSlots, scope?.programFaculty ?? null);
+  const slots = filterSlotsToProgramRosters(rawSlots, scope?.programFaculty ?? null);
 
   const holidaySet = new Set(holidays.map((h) => iso(h.date)));
 
@@ -330,7 +353,8 @@ export async function buildSummary(
     .sort((a, b) => a.surname.localeCompare(b.surname) || a.name.localeCompare(b.name));
 
   const totals = {
-    scheduledHours: faculty.reduce((sum, s) => sum + s.encodedScheduledHours, 0),
+    scheduledHours: faculty.reduce((sum, s) => sum + s.scheduledHours, 0),
+    encodedScheduledHours: faculty.reduce((sum, s) => sum + s.encodedScheduledHours, 0),
     presentHours: faculty.reduce((sum, s) => sum + s.presentHours, 0),
     absentHours: faculty.reduce((sum, s) => sum + s.absentHours, 0),
     unencodedHours: faculty.reduce((sum, s) => sum + s.unencodedHours, 0),
@@ -344,6 +368,23 @@ export async function buildSummary(
     incomplete: Array.from(incompleteSet.values()).sort((a, b) =>
       a.date === b.date ? a.course.localeCompare(b.course) : a.date.localeCompare(b.date),
     ),
+    minorSlotsExcluded,
     totals,
   };
+}
+
+// The whole-scope warning is wrong on an individual report: a faculty member
+// should only be told about their own unencoded date/program scopes.
+export function incompleteScopesForFaculty(faculty: FacultySummary): IncompleteScope[] {
+  const scopes = new Map<string, IncompleteScope>();
+  for (const row of faculty.daily) {
+    if (row.encoded) continue;
+    const key = `${row.date}|${row.course}`;
+    const existing = scopes.get(key);
+    if (existing) existing.unencodedHours += row.unencodedHours;
+    else scopes.set(key, { date: row.date, course: row.course, unencodedHours: row.unencodedHours });
+  }
+  return Array.from(scopes.values()).sort((a, b) =>
+    a.date === b.date ? a.course.localeCompare(b.course) : a.date.localeCompare(b.date),
+  );
 }

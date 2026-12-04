@@ -3,7 +3,11 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { getActiveTerm, listTerms, normalizeSemester, parseTerm, SEMESTER_OPTIONS } from "@/lib/terms";
 import { listAcademicPeriods } from "@/lib/academic-period";
 import { prisma } from "@/lib/prisma";
+import { getPendingSharedSubjectReviews, getSubjectOverrideRows, getUnconfirmedMajorSubjects } from "@/lib/program-faculty";
+import { loadSubjectNames } from "@/lib/subject-names";
 import { ImportClient } from "./ImportClient";
+import { SubjectReviewPanel } from "./SubjectReviewPanel";
+import { ClassificationBackfill } from "./ClassificationBackfill";
 
 export default async function ImportPage({
   searchParams,
@@ -27,6 +31,18 @@ export default async function ImportPage({
   const defaultSchoolYear = preselected?.schoolYear ?? activeTerm.schoolYear;
   const defaultSemester = normalizeSemester(params.semester) ?? activeTerm.semester;
   const knownYears = Array.from(new Set(terms.map((t) => t.schoolYear)));
+  // Review the term the form is pointing at, not always the active term, so a
+  // backfill for another semester cannot show the wrong snapshot's decisions.
+  const reviewTerm = preselected ?? activeTerm;
+  const [sharedSubjectReviews, unconfirmedMajor, overrides, subjectNames] = await Promise.all([
+    getPendingSharedSubjectReviews(reviewTerm),
+    getUnconfirmedMajorSubjects(reviewTerm),
+    getSubjectOverrideRows(),
+    loadSubjectNames(),
+  ]);
+
+  const withNames = <T extends { subject: string }>(rows: T[]) =>
+    rows.map((row) => ({ ...row, subjectName: subjectNames.get(row.subject) ?? null }));
 
   return (
     <div className="space-y-5">
@@ -37,6 +53,17 @@ export default async function ImportPage({
           confirm. Nothing is written until you confirm, and no existing period is replaced.
         </p>
       </div>
+      <SubjectReviewPanel
+        pendingShared={withNames(sharedSubjectReviews)}
+        unconfirmedMajor={withNames(unconfirmedMajor)}
+        overrides={withNames(overrides)}
+      />
+      <ClassificationBackfill
+        defaultSchoolYear={defaultSchoolYear}
+        defaultSemester={defaultSemester}
+        knownYears={knownYears}
+        semesters={[...SEMESTER_OPTIONS]}
+      />
       <ImportClient
         defaultSchoolYear={defaultSchoolYear}
         defaultSemester={defaultSemester}

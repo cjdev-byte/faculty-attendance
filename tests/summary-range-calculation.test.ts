@@ -8,7 +8,11 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-import { buildSummary } from "@/lib/summary";
+import {
+  buildSummary,
+  incompleteScopesForFaculty,
+  type FacultySummary,
+} from "@/lib/summary";
 import { prisma } from "@/lib/prisma";
 import { resolveSummaryRange } from "@/lib/summary-range";
 import { dateOnly, formatISODate } from "@/lib/dates";
@@ -79,7 +83,8 @@ describe("summary calculations follow the selected range", () => {
     expect(formatISODate(range.start)).toBe("2026-11-16");
     expect(formatISODate(range.end)).toBe("2026-11-30");
     expect(summary.totals).toMatchObject({
-      scheduledHours: 2,
+      scheduledHours: 4,
+      encodedScheduledHours: 2,
       presentHours: 0,
       absentHours: 2,
       unencodedHours: 2,
@@ -96,6 +101,7 @@ describe("summary calculations follow the selected range", () => {
     expect(formatISODate(range.end)).toBe("2026-11-15");
     expect(summary.totals).toMatchObject({
       scheduledHours: 4,
+      encodedScheduledHours: 4,
       presentHours: 3,
       absentHours: 1,
       unencodedHours: 0,
@@ -123,6 +129,7 @@ describe("summary calculations follow the selected range", () => {
     expect(summary.totals).toMatchObject({
       facultyCount: 1,
       scheduledHours: 6,
+      encodedScheduledHours: 6,
       presentHours: 3,
       absentHours: 3,
       unencodedHours: 0,
@@ -165,5 +172,44 @@ describe("summary calculations follow the selected range", () => {
     );
     expect(wrongProgram.faculty).toHaveLength(0);
     expect(wrongProgram.totals.absentHours).toBe(0);
+  });
+
+  it("limits incomplete warning scopes to the selected faculty", () => {
+    const facultySummary = {
+      daily: [
+        {
+          date: "2026-11-19",
+          course: "BSIT",
+          scheduledHours: 2,
+          presentHours: 1,
+          absentHours: 0,
+          unencodedHours: 1,
+          encoded: false,
+        },
+        {
+          date: "2026-11-19",
+          course: "BSCE",
+          scheduledHours: 2,
+          presentHours: 1,
+          absentHours: 0,
+          unencodedHours: 1,
+          encoded: false,
+        },
+        {
+          date: "2026-11-26",
+          course: "BSIT",
+          scheduledHours: 2,
+          presentHours: 2,
+          absentHours: 0,
+          unencodedHours: 0,
+          encoded: true,
+        },
+      ],
+    } as FacultySummary;
+
+    expect(incompleteScopesForFaculty(facultySummary)).toEqual([
+      { date: "2026-11-19", course: "BSCE", unencodedHours: 1 },
+      { date: "2026-11-19", course: "BSIT", unencodedHours: 1 },
+    ]);
   });
 });

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { publicApiError, withApiErrorHandling } from "@/lib/api-error";
 import { getCurrentUser, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
@@ -13,6 +14,7 @@ import {
   validateAttendanceReason,
   type AttendanceStatus,
 } from "@/lib/attendance-status";
+import { cetFacultySlotWhere } from "@/lib/cet-faculty";
 
 type IncomingRecord = {
   slotId: number;
@@ -24,7 +26,7 @@ type IncomingRecord = {
   roomOverride?: string;
 };
 
-export async function POST(request: Request) {
+export const POST = withApiErrorHandling(async (request: Request) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (!hasPermission(user, PERMISSIONS.ATTENDANCE_ENCODE)) {
@@ -72,18 +74,16 @@ export async function POST(request: Request) {
   }
 
   const departmentCode = (body.departmentCode ?? "").trim();
-  const scopeWhere = course
-    ? { courseId: course.id }
-    : departmentCode === "unassigned"
-      ? { faculty: { departmentId: null } }
-      : { faculty: { department: { code: departmentCode } } };
+  // The roster is authoritative. A course/program or a hand-edited department
+  // parameter can narrow the save scope, but it can never admit a faculty member
+  // whose own department is not CET.
+  const scopeWhere = course ? { courseId: course.id } : {};
 
-  // Department membership is enforced here, on the server. A client cannot save
-  // a slot belonging to a faculty member of another department.
   const slots = await prisma.scheduleSlot.findMany({
     where: {
       weekday: date.getUTCDay(),
       ...scopeWhere,
+      ...cetFacultySlotWhere(),
       ...termWhere(term),
     },
     select: {
@@ -265,7 +265,7 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Could not save attendance." },
+      { error: publicApiError(error, "Could not save attendance. Please try again.") },
       { status: 500 },
     );
   }
@@ -289,4 +289,4 @@ export async function POST(request: Request) {
       explicitStatuses: explicitStatusCount,
     },
   });
-}
+});

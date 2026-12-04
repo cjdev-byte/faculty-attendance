@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { withApiErrorHandling } from "@/lib/api-error";
 import { getCurrentUser, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { buildPlan } from "@/lib/import";
@@ -13,8 +14,9 @@ import {
   resolveImportRange,
 } from "@/lib/import-range";
 import { formatISODate } from "@/lib/dates";
+import { importFileSizeError, ImportRowLimitError } from "@/lib/import-limits";
 
-export async function POST(request: Request) {
+export const POST = withApiErrorHandling(async (request: Request) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (!hasPermission(user, PERMISSIONS.SCHEDULE_IMPORT)) {
@@ -31,6 +33,8 @@ export async function POST(request: Request) {
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "No file provided" }, { status: 400 });
   }
+  const sizeError = importFileSizeError(file.size);
+  if (sizeError) return NextResponse.json({ error: sizeError }, { status: 400 });
 
   const target = parseTerm(
     String(formData.get("schoolYear") ?? ""),
@@ -58,14 +62,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: rangeInput.error }, { status: 400 });
   }
   const termLabel = `${target.schoolYear} · ${target.semester}`;
-  const [plan, previous, period] = await Promise.all([
-    buildPlan(buffer, target, collegeByCode),
-    prisma.importBatch.findFirst({
-      where: { schoolYear: target.schoolYear, semester: target.semester, checksum },
-      orderBy: { createdAt: "desc" },
-    }),
-    getAcademicPeriod(target.schoolYear, target.semester),
-  ]);
+  let plan;
+  let previous;
+  let period;
+  try {
+    [plan, previous, period] = await Promise.all([
+      buildPlan(buffer, target, collegeByCode),
+      prisma.importBatch.findFirst({
+        where: { schoolYear: target.schoolYear, semester: target.semester, checksum },
+        orderBy: { createdAt: "desc" },
+      }),
+      getAcademicPeriod(target.schoolYear, target.semester),
+    ]);
+  } catch (error) {
+    if (error instanceof ImportRowLimitError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    throw error;
+  }
 
   const range = resolveImportRange(rangeInput.input, period, termLabel);
   if (!range.ok) {
@@ -104,4 +118,4 @@ export async function POST(request: Request) {
         }
       : null,
   });
-}
+});

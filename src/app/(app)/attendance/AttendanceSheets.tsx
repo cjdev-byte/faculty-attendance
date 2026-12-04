@@ -3,9 +3,11 @@
 import { Fragment, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Minus } from "lucide-react";
+import { toast } from "sonner";
 import { IconButton } from "@/components/ui";
 import { useConfirm } from "../confirm";
 import { buildProgramSheet, paginateColumns, type SheetSlot } from "@/lib/attendance-sheet";
+import { displayProgramCode } from "@/lib/college-catalog";
 import { formatISODate, formatLong } from "@/lib/dates";
 import logo1 from "@/app/logo/logo1.png";
 import logo2 from "@/app/logo/logo2.png";
@@ -63,11 +65,11 @@ export function AttendanceSheets({
     const total = list.length;
     const selected = onlyPage ? list[onlyPage - 1] : undefined;
     return (
-      <div className="space-y-8">
+      <div className="space-y-4">
         {(onlyPage ? (selected ? [selected] : []) : list).map((course, index) => (
-          <section key={course.id} className="print-sheet print-sheet--landscape scroll-region print-scroll mb-8 overflow-x-auto bg-white p-3 shadow-sm">
+          <section key={course.id} className="print-sheet print-sheet--landscape scroll-region print-scroll mb-4 overflow-x-auto bg-white p-2 shadow-sm">
             <SheetHead date={date} header={header} course={course} />
-            <p className="my-16 text-center text-base font-bold">
+            <p className="my-8 text-center text-sm font-bold">
               No class &ndash; {noClassLabel}
             </p>
             <SheetFoot
@@ -114,7 +116,7 @@ export function AttendanceSheets({
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-4">
       {rendered}
       {slotsByCourse.length === 0 ? (
         <p className="text-sm text-muted">No scheduled classes for the selected date and programs.</p>
@@ -148,7 +150,7 @@ function ProgramSheetPage({
 }) {
   const router = useRouter();
   const [removingId, setRemovingId] = useState<number | null>(null);
-  const { confirm, alert, dialog } = useConfirm();
+  const { confirm, dialog } = useConfirm();
 
   async function handleRemove(facultyId: number, label: string, isCustom: boolean) {
     if (onRemoveFaculty) {
@@ -181,19 +183,20 @@ function ProgramSheetPage({
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        await alert({
-          title: "Could not remove faculty member",
-          message: data.error ?? "Failed to remove faculty member.",
-          tone: "danger",
+        toast.error("Could not remove faculty member", {
+          description: data.error ?? "Failed to remove faculty member.",
+          id: "faculty-remove-error",
+          duration: 5000,
         });
         return;
       }
+      toast.success(`Removed ${label} from this sheet.`, { id: "faculty-remove-success" });
       router.refresh();
     } catch (err) {
-      await alert({
-        title: "Could not remove faculty member",
-        message: err instanceof Error ? err.message : "Failed to remove faculty member.",
-        tone: "danger",
+      toast.error("Could not remove faculty member", {
+        description: err instanceof Error ? err.message : "Failed to remove faculty member.",
+        id: "faculty-remove-error",
+        duration: 5000,
       });
     } finally {
       setRemovingId(null);
@@ -201,18 +204,18 @@ function ProgramSheetPage({
   }
 
   return (
-    <section className="print-sheet print-sheet--landscape scroll-region print-scroll mb-8 overflow-x-auto bg-white p-3 shadow-sm">
+    <section className="print-sheet print-sheet--landscape scroll-region print-scroll mb-4 overflow-x-auto bg-white p-2 shadow-sm">
       {dialog}
       <SheetHead date={date} header={header} course={course} />
 
       {sheet.unassigned.length > 0 && showUnassigned ? (
-        <p className="mb-2 border border-amber-300 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 print:hidden">
+        <p className="mb-1 border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-800 print:hidden">
           Unassigned (TBA) classes not shown as faculty columns:{" "}
           {sheet.unassigned.map((u) => `${u.cn} ${u.subject} ${u.time}`).join("; ")}
         </p>
       ) : null}
 
-      <table className="report-table mt-2 min-w-[54rem] text-[11px] leading-tight">
+      <table className="report-table mt-1 min-w-[48rem] text-[10px] leading-tight">
         <thead>
           <tr>
             <th rowSpan={2} scope="col" className="border border-black px-1 py-0.5 text-center">
@@ -241,6 +244,7 @@ function ProgramSheetPage({
                       size="xs"
                       onClick={() => handleRemove(col.facultyId, col.label, Boolean(col.isCustom))}
                       disabled={removingId === col.facultyId}
+                      aria-busy={removingId === col.facultyId}
                       className="no-print ml-0.5 h-5 w-5 min-h-[1.25rem] min-w-[1.25rem] p-0 text-muted hover:bg-red-50 hover:text-red-600"
                     />
                   ) : null}
@@ -291,9 +295,9 @@ function ProgramSheetPage({
                       className="border border-black px-1 py-0.5 text-center align-middle"
                     >
                       {cell.room === "TBA" ? (
-                        <span className="inline-flex flex-col items-center">
+                        <span className="tba-room inline-flex flex-col items-center">
                           <span>TBA</span>
-                          <span className="mt-1 block h-3 w-10 border-b border-black" />
+                          <span className="tba-rule mt-1 block h-3 w-10 border-b border-black" />
                         </span>
                       ) : (
                         cell.room
@@ -325,20 +329,20 @@ function SheetHead({
   const leftLogo = header.schoolLogo || logo1.src;
   const rightLogo = header.collegeLogo || logo2.src;
   return (
-    <div className="mb-2">
-      <div className="flex items-center justify-center gap-4">
+    <div className="mb-1">
+      <div className="flex items-center justify-center gap-2">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={leftLogo} alt="School logo" className="h-14 w-14 shrink-0 object-contain" />
+        <img src={leftLogo} alt="School logo" className="h-10 w-10 shrink-0 object-contain" />
         <div className="text-center">
-          <p className="text-sm font-bold">{header.schoolHeader}</p>
-          <p className="text-sm font-semibold">{header.collegeHeader}</p>
-          <p className="text-[11px]">{header.address}</p>
-          <p className="mt-1 text-base font-bold tracking-widest">ATTENDANCE</p>
+          <p className="text-xs font-bold">{header.schoolHeader}</p>
+          <p className="text-xs font-semibold">{header.collegeHeader}</p>
+          <p className="text-[10px]">{header.address}</p>
+          <p className="mt-0.5 text-sm font-bold tracking-widest">ATTENDANCE</p>
         </div>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={rightLogo} alt="College logo" className="h-14 w-14 shrink-0 object-contain" />
+        <img src={rightLogo} alt="College logo" className="h-10 w-10 shrink-0 object-contain" />
       </div>
-      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-4 text-[11px]">
+      <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[10px]">
         <span className="whitespace-nowrap">
           <strong>DATE:</strong> {formatLong(date)}
         </span>
@@ -351,7 +355,7 @@ function SheetHead({
           <strong>COLLEGE:</strong> {course.collegeName ?? "UNASSIGNED"}
         </span>
         <span>
-          <strong>PROGRAM:</strong> {course.code}
+          <strong>PROGRAM:</strong> {displayProgramCode(course.code)}
         </span>
       </div>
     </div>
@@ -368,19 +372,19 @@ function SheetFoot({
   totalPages: number;
 }) {
   return (
-    <div className="signature-block mt-4 break-inside-avoid text-[11px]">
-      <p className="mb-2 italic">
+    <div className="signature-block mt-2 break-inside-avoid text-[10px]">
+      <p className="mb-1 italic text-[9px]">
         Legend: &#10003; = present; blank = not encoded. A blank is never counted as an absence
         until staff explicitly marks it absent.
       </p>
-      <div className="flex items-end justify-between gap-8">
+      <div className="flex items-end justify-between gap-5">
         <div className="min-w-0">
           <p className="text-[10px]">Prepared by:</p>
-          <p className="mt-8 w-56 border-t border-black px-1 pt-1 text-center font-semibold">
+          <p className="mt-4 w-48 border-t border-black px-1 pt-1 text-center font-semibold">
             {header.preparedBy || "\u00a0"}
           </p>
           {header.preparedDesignation ? (
-            <p className="w-56 text-center text-[10px] italic">{header.preparedDesignation}</p>
+            <p className="w-48 text-center text-[9px] italic">{header.preparedDesignation}</p>
           ) : null}
         </div>
         <p className="shrink-0 text-[10px] text-muted">
@@ -388,11 +392,11 @@ function SheetFoot({
         </p>
         <div className="min-w-0 ml-auto">
           <p className="text-[10px]">Checked by:</p>
-          <p className="mt-8 w-56 border-t border-black px-1 pt-1 text-center font-semibold">
+          <p className="mt-4 w-48 border-t border-black px-1 pt-1 text-center font-semibold">
             {header.checkedBy || "\u00a0"}
           </p>
           {header.checkedDesignation ? (
-            <p className="w-56 text-center text-[10px] italic">{header.checkedDesignation}</p>
+            <p className="w-48 text-center text-[9px] italic">{header.checkedDesignation}</p>
           ) : null}
         </div>
       </div>

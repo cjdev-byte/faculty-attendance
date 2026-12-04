@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useConfirm } from "../confirm";
+import { toast } from "sonner";
 
 export function ExcludedFacultyBanner({
   sheetKey,
@@ -13,11 +13,10 @@ export function ExcludedFacultyBanner({
 }) {
   const router = useRouter();
   const [restoringId, setRestoringId] = useState<number | null>(null);
-  const { alert, dialog } = useConfirm();
 
   if (excludedFaculty.length === 0) return null;
 
-  async function handleRestore(facultyId: number) {
+  async function handleRestore(facultyId: number, fullName: string) {
     setRestoringId(facultyId);
     try {
       const res = await fetch("/api/attendance/custom-faculty/restore", {
@@ -27,19 +26,20 @@ export function ExcludedFacultyBanner({
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        await alert({
-          title: "Could not restore faculty member",
-          message: data.error ?? "Failed to restore faculty member.",
-          tone: "danger",
+        toast.error("Could not restore faculty member", {
+          description: data.error ?? "Failed to restore faculty member.",
+          id: "faculty-restore-error",
+          duration: 5000,
         });
         return;
       }
+      toast.success(`Restored ${fullName} to this sheet.`, { id: "faculty-restore-success" });
       router.refresh();
     } catch (err) {
-      await alert({
-        title: "Could not restore faculty member",
-        message: err instanceof Error ? err.message : "Failed to restore faculty member.",
-        tone: "danger",
+      toast.error("Could not restore faculty member", {
+        description: err instanceof Error ? err.message : "Failed to restore faculty member.",
+        id: "faculty-restore-error",
+        duration: 5000,
       });
     } finally {
       setRestoringId(null);
@@ -48,7 +48,6 @@ export function ExcludedFacultyBanner({
 
   return (
     <div className="no-print alert alert-info flex-wrap px-3 py-1.5 text-xs">
-      {dialog}
       <span className="font-medium text-muted">
         Removed / Excluded from this sheet ({excludedFaculty.length}):
       </span>
@@ -57,11 +56,12 @@ export function ExcludedFacultyBanner({
           <span>{f.fullName}</span>
           <button
             type="button"
-            onClick={() => handleRestore(f.id)}
+            onClick={() => handleRestore(f.id, f.fullName)}
             disabled={restoringId === f.id}
+            aria-busy={restoringId === f.id}
             className="text-[11px] font-medium text-navy-2 underline-offset-2 hover:underline disabled:opacity-50"
           >
-            {restoringId === f.id ? "Restoring..." : "Restore"}
+            {restoringId === f.id ? "Restoring…" : "Restore"}
           </button>
         </span>
       ))}

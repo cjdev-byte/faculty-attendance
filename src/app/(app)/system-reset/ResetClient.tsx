@@ -25,6 +25,7 @@ function num(value: number) {
 const OPERATIONAL_ROWS: { key: keyof OperationalCounts; label: string }[] = [
   { key: "attendance", label: "Attendance records" },
   { key: "sessions", label: "Attendance sessions" },
+  { key: "attendanceDrafts", label: "Unsaved attendance drafts" },
   { key: "scheduleSlots", label: "Schedule slots" },
   { key: "importBatches", label: "Import batches" },
   { key: "repairFindings", label: "Repair findings" },

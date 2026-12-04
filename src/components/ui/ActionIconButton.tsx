@@ -2,10 +2,15 @@
 
 import { useActionState, useRef } from "react";
 import { useConfirm } from "@/app/(app)/confirm";
+import { actionFeedbackClass, actionFeedbackRole } from "@/app/(app)/action-feedback";
 import type { ActionResult } from "@/app/(app)/master/actions";
 import { IconButton, type IconButtonVariant, type IconButtonSize } from "./IconButton";
 
 type Action = (formData: FormData) => Promise<ActionResult>;
+
+function SpinnerIcon({ className = "" }: { className?: string }) {
+  return <progress className={`loading-spinner ${className}`} aria-hidden />;
+}
 
 /**
  * ActionIconButton
@@ -25,6 +30,7 @@ export function ActionIconButton({
   confirmTitle,
   className = "",
   disabled = false,
+  pendingLabel = "Working…",
 }: {
   action: Action;
   icon: React.ComponentType<{ className?: string }>;
@@ -38,11 +44,11 @@ export function ActionIconButton({
   confirmTitle?: string;
   className?: string;
   disabled?: boolean;
+  pendingLabel?: string;
 }) {
-  const [state, formAction, pending] = useActionState(
-    async (_prev: ActionResult | null, formData: FormData) => action(formData),
-    null,
-  );
+  const runAction = async (_prev: ActionResult | null, formData: FormData) =>
+    await action(formData);
+  const [state, formAction, pending] = useActionState(runAction, null);
   const { confirm: askConfirm, dialog } = useConfirm();
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -54,14 +60,15 @@ export function ActionIconButton({
           <input key={k} type="hidden" name={k} value={v} />
         ))}
         <IconButton
-          icon={Icon}
+          icon={pending ? SpinnerIcon : Icon}
           type="submit"
-          label={label}
-          tooltip={pending ? "Saving…" : (tooltip ?? label)}
+          label={pending ? pendingLabel : label}
+          tooltip={pending ? pendingLabel : (tooltip ?? label)}
           tooltipSide={tooltipSide}
           variant={variant}
           size={size}
           disabled={disabled || pending}
+          aria-busy={pending}
           className={className}
           onClick={async (e) => {
             if (!confirm) return;
@@ -76,13 +83,7 @@ export function ActionIconButton({
           }}
         />
         {state ? (
-          <span
-            role={state.ok ? "status" : "alert"}
-            className={
-              "ml-2 status-inline " +
-              (state.ok ? "status-inline-success" : "status-inline-error")
-            }
-          >
+          <span role={actionFeedbackRole(state)} className={"ml-2 " + actionFeedbackClass(state)}>
             {state.message}
           </span>
         ) : null}

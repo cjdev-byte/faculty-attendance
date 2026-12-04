@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
+import { publicApiError, withApiErrorHandling } from "@/lib/api-error";
 import { getCurrentUser, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { writeAudit } from "@/lib/audit";
 import { clampSignatureField } from "@/lib/print-signature";
 
-export async function POST(request: Request) {
+export const POST = withApiErrorHandling(async (request: Request) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (!hasPermission(user, PERMISSIONS.ATTENDANCE_PRINT)) {
@@ -54,8 +55,8 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Could not save signatories." },
+      { error: publicApiError(error, "Could not save signatories. Please try again.") },
       { status: 500 },
     );
   }
-}
+});

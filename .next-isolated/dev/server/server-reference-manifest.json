@@ -1,0 +1,16 @@
+{
+  "node": {
+    "600e310c72f6fb80be7ecff8e9165e7c560221bbed": {
+      "workers": {
+        "app/login/page": {
+          "moduleId": "[project]/.next-internal/server/app/login/page/actions.js { ACTIONS_MODULE0 => \"[project]/src/app/login/actions.ts [app-rsc] (ecmascript)\" } [app-rsc] (server actions loader, ecmascript)",
+          "async": false
+        }
+      },
+      "filename": "src/app/login/actions.ts",
+      "exportedName": "loginAction"
+    }
+  },
+  "edge": {},
+  "encryptionKey": "QZuWSOZtwzRlUkqACDQRhgqDniSjDnn0/WsCntEafeY="
+}

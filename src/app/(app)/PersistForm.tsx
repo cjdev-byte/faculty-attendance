@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Form from "next/form";
 
 // Persists ordinary filter forms (date, department, program, search) in
 // localStorage so a reload or a work-tab switch brings the same filters back.
@@ -11,11 +12,17 @@ export function PersistForm({
   className = "",
   children,
   method = "get",
+  action,
+  scroll = true,
 }: {
   storageKey: string;
   className?: string;
   children: React.ReactNode;
   method?: "get" | "post";
+  // Optional client-side GET navigation target. Forms that opt in get
+  // prefetched loading UI and working useFormStatus submit feedback.
+  action?: string;
+  scroll?: boolean;
 }) {
   const ref = useRef<HTMLFormElement>(null);
   const timer = useRef<number | null>(null);
@@ -173,15 +180,8 @@ export function PersistForm({
     window.location.assign(window.location.pathname);
   }
 
-  return (
-    <form
-      ref={ref}
-      method={method}
-      className={className}
-      onInput={scheduleSave}
-      onChange={scheduleSave}
-      onSubmit={() => persist(false)}
-    >
+  const contents = (
+    <>
       {children}
       <span className="no-print print:hidden" role="status" aria-live="polite">
         {state === "saving" ? (
@@ -198,6 +198,35 @@ export function PersistForm({
           </button>
         </span>
       ) : null}
+    </>
+  );
+
+  if (action) {
+    return (
+      <Form
+        ref={ref}
+        action={action}
+        scroll={scroll}
+        className={className}
+        onInput={scheduleSave}
+        onChange={scheduleSave}
+        onSubmit={() => persist(false)}
+      >
+        {contents}
+      </Form>
+    );
+  }
+
+  return (
+    <form
+      ref={ref}
+      method={method}
+      className={className}
+      onInput={scheduleSave}
+      onChange={scheduleSave}
+      onSubmit={() => persist(false)}
+    >
+      {contents}
     </form>
   );
 }

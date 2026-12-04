@@ -3,6 +3,7 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { ActionForm, ActionButton } from "../ActionForm";
 import { addHoliday, addHolidayRange, deleteHoliday } from "./actions";
+import { PageHeader } from "@/components/ui/PageHeader";
 
 export default async function CalendarPage() {
   await requirePermission(PERMISSIONS.CALENDAR_MANAGE);
@@ -10,12 +11,20 @@ export default async function CalendarPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="page-title">No-class Calendar</h1>
+      <PageHeader
+        title="No-class Calendar"
+        subtitle="Manage no-class dates and class suspensions for the academic term."
+      />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="card">
           <h2 className="mb-3 section-title">Add a single date</h2>
-          <ActionForm action={addHoliday} submitLabel="Add date" resetOnSuccess>
+          <ActionForm
+            action={addHoliday}
+            submitLabel="Add date"
+            pendingLabel="Adding date…"
+            resetOnSuccess
+          >
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div>
                 <label className="label" htmlFor="hdate">
@@ -35,7 +44,12 @@ export default async function CalendarPage() {
 
         <section className="card">
           <h2 className="mb-3 section-title">Add a date range</h2>
-          <ActionForm action={addHolidayRange} submitLabel="Add range" resetOnSuccess>
+          <ActionForm
+            action={addHolidayRange}
+            submitLabel="Add range"
+            pendingLabel="Adding dates…"
+            resetOnSuccess
+          >
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <div>
                 <label className="label" htmlFor="start">
@@ -89,6 +103,7 @@ export default async function CalendarPage() {
                       variant="danger"
                       fields={{ id: h.id }}
                       confirm={`Remove "${h.label}"?`}
+                      pendingLabel="Removing…"
                     />
                   </td>
                 </tr>

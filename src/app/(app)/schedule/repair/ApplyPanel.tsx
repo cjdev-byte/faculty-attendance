@@ -87,7 +87,7 @@ export function ApplyPanel({
                 const ok = await confirm({
                   title: "Revert applied schedules?",
                   message:
-                    "Revert removes the schedules this analysis wrote. Attendance is kept. Continue?",
+                    "Revert restores pre-existing schedules to their previous values and removes only new slots without attendance. Continue?",
                   confirmLabel: "Revert",
                   tone: "danger",
                 });
@@ -96,7 +96,9 @@ export function ApplyPanel({
             >
               {reverting ? "Reverting…" : "Revert applied schedules"}
             </button>
-            <span className="text-xs text-muted">Removes only the slots this analysis created.</span>
+            <span className="text-xs text-muted">
+              Restores previous values and removes only new slots without attendance.
+            </span>
           </form>
           {revertState.message ? (
             <div

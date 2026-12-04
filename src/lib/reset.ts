@@ -7,6 +7,7 @@ const RESET_LOCK_KEY = 812734561;
 export type OperationalCounts = {
   attendance: number;
   sessions: number;
+  attendanceDrafts: number;
   scheduleSlots: number;
   importBatches: number;
   repairFindings: number;
@@ -28,16 +29,32 @@ export function totalOperational(counts: OperationalCounts): number {
 }
 
 export async function getOperationalCounts(db: PrismaClient): Promise<OperationalCounts> {
-  const [attendance, sessions, scheduleSlots, importBatches, repairFindings, repairSources] =
-    await Promise.all([
-      db.attendance.count(),
-      db.attendanceSession.count(),
-      db.scheduleSlot.count(),
-      db.importBatch.count(),
-      db.repairFinding.count(),
-      db.repairSource.count(),
-    ]);
-  return { attendance, sessions, scheduleSlots, importBatches, repairFindings, repairSources };
+  const [
+    attendance,
+    sessions,
+    attendanceDrafts,
+    scheduleSlots,
+    importBatches,
+    repairFindings,
+    repairSources,
+  ] = await Promise.all([
+    db.attendance.count(),
+    db.attendanceSession.count(),
+    db.attendanceDraft.count(),
+    db.scheduleSlot.count(),
+    db.importBatch.count(),
+    db.repairFinding.count(),
+    db.repairSource.count(),
+  ]);
+  return {
+    attendance,
+    sessions,
+    attendanceDrafts,
+    scheduleSlots,
+    importBatches,
+    repairFindings,
+    repairSources,
+  };
 }
 
 export async function getPreservedCounts(db: PrismaClient): Promise<PreservedCounts> {
@@ -53,9 +70,10 @@ export async function getPreservedCounts(db: PrismaClient): Promise<PreservedCou
   return { faculty, courses, rooms, holidays, users, roles, auditLogs };
 }
 
-// Deletes encoded attendance, schedule slots, import history and repair analysis
-// in one transaction. Master lists, users, roles, settings, holidays and the
-// audit log are preserved. The advisory lock keeps two resets from overlapping.
+// Deletes encoded attendance, unencoded drafts, schedule slots, import history
+// and repair analysis in one transaction. Master lists, users, roles, settings,
+// holidays and the audit log are preserved. The advisory lock keeps two resets
+// from overlapping.
 export async function clearOperationalData(db: PrismaClient): Promise<OperationalCounts> {
   return db.$transaction(
     async (tx) => {
@@ -63,12 +81,21 @@ export async function clearOperationalData(db: PrismaClient): Promise<Operationa
 
       const attendance = (await tx.attendance.deleteMany()).count;
       const sessions = (await tx.attendanceSession.deleteMany()).count;
+      const attendanceDrafts = (await tx.attendanceDraft.deleteMany()).count;
       const scheduleSlots = (await tx.scheduleSlot.deleteMany()).count;
       const importBatches = (await tx.importBatch.deleteMany()).count;
       const repairFindings = (await tx.repairFinding.deleteMany()).count;
       const repairSources = (await tx.repairSource.deleteMany()).count;
 
-      return { attendance, sessions, scheduleSlots, importBatches, repairFindings, repairSources };
+      return {
+        attendance,
+        sessions,
+        attendanceDrafts,
+        scheduleSlots,
+        importBatches,
+        repairFindings,
+        repairSources,
+      };
     },
     { timeout: 120_000, maxWait: 15_000 },
   );

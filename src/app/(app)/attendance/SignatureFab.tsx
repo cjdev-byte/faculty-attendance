@@ -10,6 +10,8 @@ import {
 } from "@/components/ui/tooltip";
 import type { SignatureValues } from "@/lib/print-signature";
 
+type SaveStatus = { message: string; tone: "success" | "error" };
+
 // Floating signature editor. The button/modal are UI-only and are excluded from
 // print output; the values are persisted per attendance scope.
 export function SignatureFab({
@@ -23,16 +25,16 @@ export function SignatureFab({
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<SignatureValues>(initial);
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [status, setStatus] = useState<SaveStatus | null>(null);
 
   function update(patch: Partial<SignatureValues>) {
     setValues((prev) => ({ ...prev, ...patch }));
-    setMessage(null);
+    setStatus(null);
   }
 
   async function save() {
     setSaving(true);
-    setMessage(null);
+    setStatus(null);
     try {
       const res = await fetch("/api/print-signature", {
         method: "POST",
@@ -40,21 +42,25 @@ export function SignatureFab({
         body: JSON.stringify({ scopeKey, ...values }),
       });
       if (res.status === 401 || res.status === 403) {
-        setMessage({
-          ok: false,
-          text: "Your session has expired or you no longer have permission. Sign in again; these signatory values are still in this form and have not been saved.",
+        setStatus({
+          tone: "error",
+          message:
+            "Sign-in required. Your session expired or you no longer have permission. The values in this form have not been saved.",
         });
         return;
       }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not save signatories.");
       setValues(data.signature as SignatureValues);
-      setMessage({ ok: true, text: "Saved for this sheet." });
+      setStatus({ tone: "success", message: "Saved signatories for this sheet." });
       router.refresh();
     } catch (error) {
-      setMessage({
-        ok: false,
-        text: error instanceof Error ? error.message : "Could not save signatories.",
+      setStatus({
+        tone: "error",
+        message:
+          error instanceof Error && error.message
+            ? `Could not save signatories: ${error.message}`
+            : "Could not save signatories.",
       });
     } finally {
       setSaving(false);
@@ -67,7 +73,10 @@ export function SignatureFab({
         <TooltipTrigger asChild>
           <button
             type="button"
-            onClick={() => setOpen(true)}
+            onClick={() => {
+              setStatus(null);
+              setOpen(true);
+            }}
             className="fixed bottom-20 right-4 z-40 flex h-12 w-12 items-center justify-center rounded-full border border-white/30 bg-navy/90 text-white shadow-lg shadow-navy/30 backdrop-blur-sm transition hover:bg-navy focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 sm:bottom-24 sm:right-6"
             aria-label="Edit Prepared by and Checked by"
           >
@@ -89,6 +98,7 @@ export function SignatureFab({
           maxWidth="max-w-md"
           dismissible={!saving}
           closeLabel="Close signatories"
+          status={status}
         >
             <div className="grid gap-3">
               <label className="block">
@@ -134,17 +144,6 @@ export function SignatureFab({
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
-              {message ? (
-                <span
-                  className={
-                    "status-inline " +
-                    (message.ok ? "status-inline-success" : "status-inline-error")
-                  }
-                  role={message.ok ? "status" : "alert"}
-                >
-                  {message.text}
-                </span>
-              ) : null}
               <button
                 type="button"
                 className="btn"
@@ -153,8 +152,15 @@ export function SignatureFab({
               >
                 Cancel
               </button>
-              <button type="button" className="btn btn-primary" onClick={save} disabled={saving}>
-                {saving ? "Saving…" : "Save signatories"}
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={save}
+                disabled={saving}
+                aria-busy={saving}
+              >
+                {saving ? <progress className="loading-spinner" aria-hidden /> : null}
+                <span>{saving ? "Saving…" : "Save signatories"}</span>
               </button>
             </div>
         </ActionModal>

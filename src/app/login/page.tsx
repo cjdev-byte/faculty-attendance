@@ -1,12 +1,12 @@
 import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/session";
+import { getPasswordChangeUser } from "@/lib/session";
 import { getSettings } from "@/lib/settings";
 import { LoginForm } from "./LoginForm";
 import logo1 from "@/app/logo/logo1.png";
 import logo2 from "@/app/logo/logo2.png";
 
 export default async function LoginPage() {
-  const user = await getCurrentUser();
+  const user = await getPasswordChangeUser();
   if (user) redirect(user.mustChangePassword ? "/change-password" : "/dashboard");
   const settings = await getSettings();
 

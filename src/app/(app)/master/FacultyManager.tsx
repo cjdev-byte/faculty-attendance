@@ -149,6 +149,7 @@ export function FacultyManager({
                               : `Reactivate ${f.fullName}?`
                           }
                           confirmTitle={f.active ? `Deactivate ${f.fullName}` : `Reactivate ${f.fullName}`}
+                          pendingLabel={f.active ? "Deactivating…" : "Activating…"}
                         />
                         <IconButton
                           icon={Pencil}
@@ -166,6 +167,7 @@ export function FacultyManager({
                           fields={{ id: f.id }}
                           confirm={deleteConfirm}
                           confirmTitle={`Delete ${f.fullName}`}
+                          pendingLabel="Deleting…"
                         />
                       </div>
                     </td>
@@ -198,6 +200,7 @@ export function FacultyManager({
             return res;
           }}
           submitLabel="Add faculty"
+          pendingLabel="Adding faculty…"
           resetOnSuccess
         >
           <div className="space-y-3">
@@ -236,6 +239,7 @@ export function FacultyManager({
               return res;
             }}
             submitLabel="Save changes"
+            pendingLabel="Saving changes…"
           >
             <input type="hidden" name="id" value={renaming.id} />
             <div className="space-y-3">

@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { termWhere, type Term } from "@/lib/terms";
+import { slotWhereForFacultyDepartment } from "@/lib/cet-faculty";
 
 export function weekdayOfDate(date: Date): number {
   return date.getUTCDay();
@@ -22,7 +23,7 @@ export function getSlotsForDateAndCourses(
       faculty: { include: { department: true } },
       course: { include: { college: true } },
     },
-    orderBy: [{ startTime: "asc" }, { endTime: "asc" }],
+    orderBy: [{ startTime: "asc" }, { endTime: "asc" }, { id: "asc" }],
   });
 }
 
@@ -34,15 +35,10 @@ export function getSlotsForDateAndDepartment(
   departmentCode: string | null | undefined,
   term?: Term | null,
 ) {
-  const code = (departmentCode ?? "").trim();
   return prisma.scheduleSlot.findMany({
     where: {
       weekday: weekdayOfDate(date),
-      ...(code === "unassigned"
-        ? { faculty: { departmentId: null } }
-        : code
-          ? { faculty: { department: { code } } }
-          : {}),
+      ...slotWhereForFacultyDepartment(departmentCode),
       ...termWhere(term),
     },
     include: {
@@ -50,6 +46,6 @@ export function getSlotsForDateAndDepartment(
       faculty: { include: { department: true } },
       course: { include: { college: true } },
     },
-    orderBy: [{ startTime: "asc" }, { endTime: "asc" }],
+    orderBy: [{ startTime: "asc" }, { endTime: "asc" }, { id: "asc" }],
   });
 }

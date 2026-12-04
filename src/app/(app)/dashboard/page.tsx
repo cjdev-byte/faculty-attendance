@@ -12,9 +12,12 @@ import {
 import { requireUser, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
-import { cutoffRange, formatLong } from "@/lib/dates";
-import { encodedAttendanceRate } from "@/lib/attendance-overview";
+import { cutoffRange, formatCompactRange } from "@/lib/dates";
+import { cetFacultyWhere } from "@/lib/cet-faculty";
+import { computeAttendanceCoverage } from "@/lib/attendance-coverage";
 import { AttendanceStatCard } from "@/components/attendance/AttendanceStatCard";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 
 export default async function DashboardPage({
   searchParams,
@@ -25,15 +28,12 @@ export default async function DashboardPage({
   const { denied } = await searchParams;
   const { start, end } = cutoffRange();
 
-  const [facultyCount, presentCount, absentCount, unencodedCount] = await Promise.all([
-    prisma.faculty.count({ where: { active: true } }),
-    prisma.attendance.count({ where: { date: { gte: start, lte: end }, present: true } }),
-    prisma.attendance.count({ where: { date: { gte: start, lte: end }, present: false } }),
-    prisma.attendance.count({ where: { date: { gte: start, lte: end }, present: null } }),
-  ]);
+  const cetSlotFilter = cetFacultyWhere();
+  const facultyCount = await prisma.faculty.count({
+    where: { active: true, ...cetSlotFilter },
+  });
 
-  const encodedCount = presentCount + absentCount;
-  const attendanceRate = encodedAttendanceRate(presentCount, absentCount);
+  const coverage = await computeAttendanceCoverage(start, end);
 
   return (
     <div className="space-y-5">
@@ -43,53 +43,72 @@ export default async function DashboardPage({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="page-title">Welcome, {user.name}</h1>
-          <p className="page-subtitle">A compact view of the current attendance cutoff.</p>
-        </div>
-        <span className="inline-flex items-center gap-2 rounded-md border border-line bg-white px-2.5 py-1.5 text-xs font-medium text-navy">
-          <CalendarRange className="h-4 w-4" aria-hidden />
-          {formatLong(start)} &mdash; {formatLong(end)}
-        </span>
-      </div>
+      <PageHeader
+        title={`Welcome, ${user.name}`}
+        subtitle="A compact view of the current attendance cutoff."
+        actions={
+          <span className="inline-flex items-center gap-2 rounded-md border border-line bg-white px-2.5 py-1.5 text-xs font-medium text-navy">
+            <CalendarRange className="h-4 w-4" aria-hidden />
+            {formatCompactRange(start, end)}
+          </span>
+        }
+      />
 
       <section aria-labelledby="attendance-overview-heading">
         <h2 id="attendance-overview-heading" className="section-title mb-3">
           Attendance overview
         </h2>
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
           <AttendanceStatCard
-            label="Active faculty"
+            label="Active CET faculty"
             value={facultyCount}
-            detail="On the active roster"
+            detail="Active faculty on the CET roster (roster department = CET)"
             icon={UsersRound}
           />
           <AttendanceStatCard
-            label="Present records"
-            value={presentCount}
+            label="Coverage"
+            value={coverage.coverage === null ? "—" : `${coverage.coverage}%`}
+            detail={
+              coverage.expectedRecords === 0
+                ? "No expected attendance in this cutoff"
+                : `${coverage.encodedRecords} of ${coverage.expectedRecords} scheduled records encoded`
+            }
+            icon={TrendingUp}
+            tone="navy"
+          />
+          <AttendanceStatCard
+            label="Present"
+            value={coverage.presentRecords}
             detail="Explicitly marked present"
             icon={CheckCheck}
             tone="green"
           />
           <AttendanceStatCard
-            label="Absent records"
-            value={absentCount}
+            label="Absent"
+            value={coverage.absentRecords}
             detail="Explicitly marked absent"
             icon={UserRoundX}
-            tone="red"
+            tone={coverage.absentRecords > 0 ? "red" : "neutral"}
           />
           <AttendanceStatCard
-            label="Attendance rate"
-            value={attendanceRate === null ? "—" : `${attendanceRate}%`}
+            label="Not encoded"
+            value={coverage.notEncodedRecords}
             detail={
-              encodedCount === 0
-                ? "No encoded records in this cutoff"
-                : `${encodedCount} encoded record${encodedCount === 1 ? "" : "s"} · ${unencodedCount} not encoded`
+              coverage.expectedRecords === 0
+                ? "No expected attendance in this cutoff"
+                : `${coverage.notEncodedRecords} of ${coverage.expectedRecords} scheduled records still unencoded`
             }
             icon={TrendingUp}
+            tone={coverage.notEncodedRecords > 0 ? "red" : "neutral"}
           />
         </div>
+        {coverage.expectedRecords > 0 && (
+          <p className="mt-2 text-xs text-muted">
+            Coverage = encoded &divide; expected scheduled records up to today. Attendance rate among
+            encoded records:{coverage.attendanceRate === null ? " none encoded" : ` ${coverage.attendanceRate}%`}{" "}
+            ({coverage.presentRecords} present &middot; {coverage.absentRecords} absent).
+          </p>
+        )}
       </section>
 
       <section className="card" aria-labelledby="daily-workflow-heading">
@@ -99,32 +118,82 @@ export default async function DashboardPage({
             Daily workflow
           </h2>
         </div>
-        <ol className="list-decimal space-y-1 pl-5 text-sm text-ink">
-          <li>Choose a date and program, then print the attendance sheet.</li>
-          <li>After the working students return the paper, encode the check marks.</li>
-          <li>Save the attendance for that date and program.</li>
-          <li>Open the summary to review a cutoff and export it to Excel.</li>
-        </ol>
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
           {hasPermission(user, PERMISSIONS.ATTENDANCE_PRINT) && (
-            <Link href="/attendance/print" className="btn">
-              <Printer className="h-4 w-4" aria-hidden />
-              Print attendance sheet
-            </Link>
+            <div className="flex flex-col items-center gap-1 p-3 rounded-lg border border-line bg-white">
+              <span className="text-[11px] font-semibold text-muted">1</span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link
+                    href="/attendance/print"
+                    className="btn w-full justify-center text-sm"
+                  >
+                    <Printer className="h-4 w-4" aria-hidden />
+                    Print
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent>Print the class attendance sheet for manual encoding during class.</TooltipContent>
+              </Tooltip>
+            </div>
           )}
           {hasPermission(user, PERMISSIONS.ATTENDANCE_ENCODE) && (
-            <Link href="/attendance/encode" className="btn">
-              <PenLine className="h-4 w-4" aria-hidden />
-              Encode attendance
-            </Link>
+            <div className="flex flex-col items-center gap-1 p-3 rounded-lg border border-line bg-white">
+              <span className="text-[11px] font-semibold text-muted">2</span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link
+                    href="/attendance/encode"
+                    className="btn w-full justify-center text-sm"
+                  >
+                    <PenLine className="h-4 w-4" aria-hidden />
+                    Encode Attendance
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent>Mark present or absent for each scheduled class this cutoff.</TooltipContent>
+              </Tooltip>
+            </div>
+          )}
+          {hasPermission(user, PERMISSIONS.ATTENDANCE_ENCODE) && (
+            <div className="flex flex-col items-center gap-1 p-3 rounded-lg border border-line bg-white">
+              <span className="text-[11px] font-semibold text-muted">3</span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link
+                    href="/attendance/encode"
+                    className="btn w-full justify-center text-sm"
+                  >
+                    <ChartColumnIncreasing className="h-4 w-4" aria-hidden />
+                    Review Attendance
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent>Check encoded attendance and correct any errors before finalizing.</TooltipContent>
+              </Tooltip>
+            </div>
           )}
           {hasPermission(user, PERMISSIONS.SUMMARY_VIEW) && (
-            <Link href="/summary" className="btn btn-primary">
-              <ChartColumnIncreasing className="h-4 w-4" aria-hidden />
-              Attendance summary
-            </Link>
+            <div className="flex flex-col items-center gap-1 p-3 rounded-lg border border-line bg-white">
+              <span className="text-[11px] font-semibold text-muted">4</span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link
+                    href="/summary"
+                    className="btn w-full justify-center text-sm"
+                  >
+                    <ChartColumnIncreasing className="h-4 w-4" aria-hidden />
+                    Attendance Summary
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent>View attendance coverage by program and identify unencoded records.</TooltipContent>
+              </Tooltip>
+            </div>
           )}
         </div>
+        {coverage.notEncodedRecords > 0 && hasPermission(user, PERMISSIONS.ATTENDANCE_ENCODE) && (
+          <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            {coverage.notEncodedRecords} scheduled record{coverage.notEncodedRecords === 1 ? "" : "s"} still
+            unencoded this cutoff &mdash; encode attendance to complete the cutoff.
+          </div>
+        )}
       </section>
     </div>
   );

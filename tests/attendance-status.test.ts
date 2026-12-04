@@ -73,12 +73,12 @@ describe("draft restoration never overwrites official attendance", () => {
     expect(merged["2|08:00"].reason).toBe("Draft reason");
   });
 
-  it("does not create official rows from a draft", () => {
+  it("ignores draft cells that no longer have an official row", () => {
     const draft: AttendanceDraftPayload = {
       cells: { "3|09:00": { status: "present", reason: "", roomOverride: "" } },
     };
     const merged = mergeDraftWithOfficial({ "1|08:00": official["1|08:00"] }, draft);
-    expect(Object.keys(merged).sort()).toEqual(["1|08:00", "3|09:00"]);
+    expect(Object.keys(merged).sort()).toEqual(["1|08:00"]);
   });
 
   it("recognizes a draft with actual work", () => {

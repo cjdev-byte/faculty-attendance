@@ -9,6 +9,7 @@ import {
   deleteRole,
 } from "./actions";
 import { UsersTable } from "./UsersTable";
+import { PageHeader } from "@/components/ui/PageHeader";
 
 export default async function UsersPage() {
   const actor = await requirePermission(PERMISSIONS.USERS_VIEW);
@@ -17,7 +18,16 @@ export default async function UsersPage() {
 
   const [users, roles, permissions] = await Promise.all([
     prisma.user.findMany({
-      include: { userRoles: { include: { role: true } } },
+      // Only send the columns the client table needs. Full Prisma rows would
+      // serialize passwordHash into the RSC payload.
+      select: {
+        id: true,
+        name: true,
+        username: true,
+        active: true,
+        mustChangePassword: true,
+        userRoles: { select: { role: { select: { id: true, name: true } } } },
+      },
       orderBy: { name: "asc" },
     }),
     prisma.role.findMany({
@@ -39,17 +49,20 @@ export default async function UsersPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="page-title">Users and Roles</h1>
-        <p className="page-subtitle">
-          Manage accounts, role assignments and role permissions for this system.
-        </p>
-      </div>
+      <PageHeader
+        title="Users and Roles"
+        subtitle="Manage accounts, role assignments and role permissions for this system."
+      />
 
       {canManageUsers ? (
         <section className="card">
           <h2 className="mb-3 section-title">Create user</h2>
-          <ActionForm action={createUser} submitLabel="Create user" resetOnSuccess>
+          <ActionForm
+            action={createUser}
+            submitLabel="Create user"
+            pendingLabel="Creating user…"
+            resetOnSuccess
+          >
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label className="label req" htmlFor="uname">
@@ -67,7 +80,19 @@ export default async function UsersPage() {
                 <label className="label req" htmlFor="upassword">
                   Temporary password
                 </label>
-                <input id="upassword" name="password" type="text" className="input" required />
+                <input
+                  id="upassword"
+                  name="password"
+                  type="password"
+                  className="input"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  aria-describedby="create-password-hint"
+                />
+                <p id="create-password-hint" className="mt-1 text-xs text-muted">
+                  Minimum 8 characters. The user must change it at their first login.
+                </p>
               </div>
             </div>
             <fieldset className="mt-3">
@@ -93,7 +118,12 @@ export default async function UsersPage() {
       {canManageRoles ? (
         <section className="card">
           <h2 className="mb-3 section-title">Create role</h2>
-          <ActionForm action={createRole} submitLabel="Create role" resetOnSuccess>
+          <ActionForm
+            action={createRole}
+            submitLabel="Create role"
+            pendingLabel="Creating role…"
+            resetOnSuccess
+          >
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="label req" htmlFor="rname">
@@ -145,11 +175,16 @@ export default async function UsersPage() {
                   variant="danger"
                   fields={{ roleId: role.id }}
                   confirm={`Delete role ${role.name}?`}
+                  pendingLabel="Deleting role…"
                 />
               ) : null}
             </div>
             {canManageRoles ? (
-              <ActionForm action={updateRolePermissions} submitLabel="Save permissions">
+              <ActionForm
+                action={updateRolePermissions}
+                submitLabel="Save permissions"
+                pendingLabel="Saving permissions…"
+              >
                 <input type="hidden" name="roleId" value={role.id} />
                 <div className="space-y-2">
                   {Array.from(grouped.entries()).map(([group, list]) => (

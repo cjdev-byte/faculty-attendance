@@ -6,6 +6,7 @@ import { formatLong } from "@/lib/dates";
 import { ScrollArea } from "../ScrollArea";
 import { SortableTable } from "../SortableTable";
 import { SearchForm } from "../SearchForm";
+import { PageHeader } from "@/components/ui/PageHeader";
 
 export default async function AuditPage({
   searchParams,
@@ -36,10 +37,14 @@ export default async function AuditPage({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="page-title">Audit Log</h1>
-        <span className="text-sm text-muted">{total} entr{total === 1 ? "y" : "ies"}</span>
-      </div>
+      <PageHeader
+        title="Audit Log"
+        actions={
+          <span className="text-sm text-muted">
+            {total} entr{total === 1 ? "y" : "ies"}
+          </span>
+        }
+      />
 
       <SearchForm
         action="/audit"

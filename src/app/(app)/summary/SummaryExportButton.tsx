@@ -26,6 +26,7 @@ export function SummaryExportButton({
     inFlight.current = true;
     setExporting(true);
     toast.dismiss("summary-export-error");
+    toast.dismiss("summary-export-success");
     try {
       const response = await fetch(href, { cache: "no-store" });
       if (!response.ok) {
@@ -52,6 +53,7 @@ export function SummaryExportButton({
       link.remove();
       // Give the browser a tick to start the download before releasing the URL.
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success("Excel summary downloaded.", { id: "summary-export-success" });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Export failed. Please try again.", {
         id: "summary-export-error",

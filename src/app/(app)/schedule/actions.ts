@@ -327,12 +327,13 @@ export async function createScheduleSlot(
     await prisma.$transaction(async (tx) => {
       let linkedFacultyId = facultyId;
       if (newFacultyName) {
-        const cet = await tx.college.findFirst({ where: { code: "CET" } });
+        // Do not infer membership from this schedule. The teacher stays
+        // unassigned until Master Data explicitly records their department.
         const newFacultyRow = await tx.faculty.create({
           data: {
             fullName: newFacultyName,
             surname: surnameOf(newFacultyName),
-            departmentId: cet?.id ?? null,
+            departmentId: null,
           },
         });
         linkedFacultyId = newFacultyRow.id;
@@ -368,7 +369,7 @@ export async function createScheduleSlot(
     await writeAudit(
       user.id,
       "faculty.create",
-      `Created CET faculty #${created.faculty.id} ${created.faculty.fullName} while creating schedule CN ${cn}`,
+      `Created unassigned faculty #${created.faculty.id} ${created.faculty.fullName} while creating schedule CN ${cn}`,
     );
   }
   await writeAudit(
@@ -380,7 +381,9 @@ export async function createScheduleSlot(
   revalidateScheduleViews();
   revalidatePath("/master");
 
-  const suffix = created.faculty ? ` Added new faculty ${created.faculty.fullName}.` : "";
+  const suffix = created.faculty
+    ? ` Added new faculty ${created.faculty.fullName} (department not yet assigned).`
+    : "";
   return {
     ok: true,
     message: `Created schedule for CN ${cn} on ${WEEKDAY_NAMES[weekday]} ${formatTime12(startTime)}–${formatTime12(endTime)}.${suffix}`,

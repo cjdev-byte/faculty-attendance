@@ -30,6 +30,8 @@ export type EncodeCell = {
   hour: string;
   room: string;
   roomType: "PHYSICAL" | "ONLINE" | "TBA";
+  subject: string;
+  section: string | null;
   // Official value from the database. NULL = not encoded.
   status: AttendanceStatus;
   reason: string;
@@ -39,7 +41,10 @@ export type EncodeCell = {
 export type EncodeRow = {
   hour: string;
   label: string;
-  cells: (EncodeCell | null)[];
+  // One list per faculty column. A list with more than one entry means the
+  // faculty member has overlapping meetings during this hour; every entry stays
+  // independently editable and keeps its own attendance row.
+  cells: EncodeCell[][];
 };
 
 export type EncodeColumn = {
@@ -48,6 +53,14 @@ export type EncodeColumn = {
   fullName: string;
   surname: string;
 };
+
+// The room column shows every room used during an hour, so two overlapping
+// meetings never look like a single room.
+function cellRoomLabel(cells: readonly EncodeCell[]): string {
+  if (cells.length === 0) return "";
+  const rooms = Array.from(new Set(cells.map((cell) => cell.room).filter(Boolean)));
+  return rooms.length > 0 ? rooms.join(", ") : "TBA";
+}
 
 type CellValue = { status: AttendanceStatus; reason: string; roomOverride: string };
 
@@ -87,8 +100,7 @@ export function EncodeClient({
   const official = useMemo(() => {
     const map: Record<string, CellValue> = {};
     for (const row of rows) {
-      for (const cell of row.cells) {
-        if (!cell) continue;
+      for (const cell of row.cells.flat()) {
         map[cell.key] = {
           status: cell.status,
           reason: cell.reason,
@@ -145,6 +157,21 @@ export function EncodeClient({
   const columnHeaders = useRef(new Map<number, HTMLTableCellElement>());
   const suggestionListId = useId();
   const validationMessageId = useId();
+
+  // Encode-page-scoped: prevent the global html scroll-padding from repositioning
+  // the viewport when a focused attendance control is scrolled into view during
+  // React re-renders. Restored on unmount so other pages keep their padding.
+  useEffect(() => {
+    const html = document.documentElement;
+    const prevStart = html.style.scrollPaddingBlockStart;
+    const prevEnd = html.style.scrollPaddingBlockEnd;
+    html.style.scrollPaddingBlockStart = "0px";
+    html.style.scrollPaddingBlockEnd = "0px";
+    return () => {
+      html.style.scrollPaddingBlockStart = prevStart;
+      html.style.scrollPaddingBlockEnd = prevEnd;
+    };
+  }, []);
 
   // Autosave working state as a private draft. This never writes attendance.
   useEffect(() => {
@@ -229,20 +256,21 @@ export function EncodeClient({
       const result: ({ room: string; span: number } | "covered" | "empty")[] = [];
       let r = 0;
       while (r < rows.length) {
-        const cell = rows[r].cells[colIndex];
-        if (!cell) {
+        const meetings = rows[r].cells[colIndex];
+        if (meetings.length === 0) {
           result.push("empty");
           r++;
           continue;
         }
+        const room = cellRoomLabel(meetings);
         let span = 1;
         while (
           r + span < rows.length &&
-          rows[r + span].cells[colIndex]?.room === cell.room
+          cellRoomLabel(rows[r + span].cells[colIndex]) === room
         ) {
           span++;
         }
-        result.push({ room: cell.room, span });
+        result.push({ room, span });
         for (let k = 1; k < span; k++) result.push("covered");
         r += span;
       }
@@ -285,17 +313,14 @@ export function EncodeClient({
   const selectedColumns = useMemo(() => {
     const columnsWithSelection = new Set<number>();
     columns.forEach((_col, colIndex) => {
-      if (rows.some((row) => {
-        const cell = row.cells[colIndex];
-        return !!cell && selected.has(cell.key);
-      })) {
+      if (rows.some((row) => row.cells[colIndex].some((cell) => selected.has(cell.key)))) {
         columnsWithSelection.add(colIndex);
       }
     });
     return columnsWithSelection;
   }, [columns, rows, selected]);
 
-  const allCells = rows.flatMap((row) => row.cells.filter((c): c is NonNullable<typeof c> => !!c));
+  const allCells = rows.flatMap((row) => row.cells.flat());
   const presentCount = allCells.filter((c) => values[c.key]?.status === "present").length;
   const absentCount = allCells.filter((c) => values[c.key]?.status === "absent").length;
   const unsetCount = allCells.length - presentCount - absentCount;
@@ -430,8 +455,7 @@ export function EncodeClient({
       const next = new Set(prev);
       if (range) {
         for (let r = range.from; r <= range.to; r++) {
-          const cell = rows[r]?.cells[colIndex];
-          if (cell) next.add(cell.key);
+          for (const cell of rows[r]?.cells[colIndex] ?? []) next.add(cell.key);
         }
       } else if (next.has(cellKey)) {
         next.delete(cellKey);
@@ -454,8 +478,7 @@ export function EncodeClient({
       const next = new Set(previous);
       for (let col = first; col <= last; col++) {
         for (const row of rows) {
-          const cell = row.cells[col];
-          if (cell) next.add(cell.key);
+          for (const cell of row.cells[col]) next.add(cell.key);
         }
       }
       return next;
@@ -742,11 +765,12 @@ export function EncodeClient({
         ) : (
           <span className="badge badge-neutral">Not encoded</span>
         )}
-        {dirty ? (
-          <span className="badge badge-warn">
-            {restoredDraft ? "Draft restored" : "Unsaved changes"}
-          </span>
-        ) : null}
+        <span
+          className={"badge badge-warn " + (dirty ? "" : "invisible")}
+          aria-hidden={!dirty}
+        >
+          {dirty ? (restoredDraft ? "Draft restored" : "Unsaved changes") : "Unsaved changes"}
+        </span>
         <DraftIndicator
           state={saveState}
           authExpired={authExpired}
@@ -957,10 +981,7 @@ export function EncodeClient({
           + drag across cells to select consecutive columns. Shift-click a checkbox still selects a
           row range.
         </span>
-        <span
-          className="ml-auto flex items-center gap-2.5 border-l border-line pl-2.5 text-[10px] text-muted"
-          aria-label="Entry colour key"
-        >
+        <span className="flex items-center gap-2.5 text-[10px] text-muted" aria-label="Entry colour key">
           <span className="inline-flex items-center gap-1">
             <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
             Present
@@ -1075,56 +1096,87 @@ export function EncodeClient({
                   const dim = filtering && !matchedColumns.has(colIndex);
                   const dimClass = dim ? "opacity-40" : "";
                   const spot = layout[colIndex][rowIndex];
-                  const cell = row.cells[colIndex];
-                  const cellValue = cell ? values[cell.key] : undefined;
-                  const cellStatus = cellValue?.status ?? "unset";
-                  const isOnLeave =
-                    cellStatus === "absent" &&
-                    (cellValue?.reason ?? "").trim().toLowerCase() ===
-                      DEFAULT_ABSENCE_REASON.toLowerCase();
+                  const meetings = row.cells[colIndex];
                   const focusedColumn = focusedFacultyId === col.facultyId;
+                  const statuses = meetings.map(
+                    (cell) => values[cell.key]?.status ?? ("unset" as const),
+                  );
+                  const uniformStatus =
+                    statuses.length > 0 && statuses.every((status) => status === statuses[0])
+                      ? statuses[0]
+                      : "unset";
+                  const isOnLeave =
+                    uniformStatus === "absent" &&
+                    meetings.every(
+                      (cell) =>
+                        (values[cell.key]?.reason ?? "").trim().toLowerCase() ===
+                        DEFAULT_ABSENCE_REASON.toLowerCase(),
+                    );
                   // Tints only decorate the existing cell; the status value and
                   // save payload are untouched. Amber distinguishes the default
-                  // "On Leave" absence from other absence reasons.
+                  // "On Leave" absence from other absence reasons. A mixed
+                  // overlapping cell stays neutral because no single tint would
+                  // describe both meetings.
                   const statusClass =
-                    cellStatus === "present"
+                    uniformStatus === "present"
                       ? "bg-emerald-50"
                       : isOnLeave
                         ? "bg-amber-50"
-                        : cellStatus === "absent"
+                        : uniformStatus === "absent"
                           ? "bg-rose-50"
                           : "";
-                  const entry = cell ? (
-                    <EntryControl
-                      cell={cell}
-                      value={cellValue}
-                      locked={locked}
-                      invalid={
-                        cellStatus === "absent" && (cellValue?.reason ?? "").trim().length < 2
-                      }
-                      validationMessageId={validationMessageId}
-                      checked={selected.has(cell.key)}
-                      onToggleCheck={(shiftKey) => {
-                        if (suppressCheckClick.current) {
-                          suppressCheckClick.current = false;
-                          return;
-                        }
-                        if (shiftDrag.current) return;
-                        toggleSelect(cell.key, colIndex, rowIndex, shiftKey);
-                      }}
-                      setStatus={(status) => setStatus(cell.key, status)}
-                      update={update}
-                    />
-                  ) : (
-                    <span className="text-muted">—</span>
-                  );
+                  const entry =
+                    meetings.length > 0 ? (
+                      <div className="flex flex-col gap-1.5">
+                        {meetings.map((cell) => {
+                          const cellValue = values[cell.key];
+                          const cellStatus = cellValue?.status ?? "unset";
+                          return (
+                            <div
+                              key={cell.key}
+                              className={
+                                meetings.length > 1
+                                  ? "border-t border-line pt-1.5 first:border-t-0 first:pt-0"
+                                  : undefined
+                              }
+                            >
+                              <EntryControl
+                                cell={cell}
+                                value={cellValue}
+                                locked={locked}
+                                invalid={
+                                  cellStatus === "absent" &&
+                                  (cellValue?.reason ?? "").trim().length < 2
+                                }
+                                validationMessageId={validationMessageId}
+                                checked={selected.has(cell.key)}
+                                onToggleCheck={(shiftKey) => {
+                                  if (suppressCheckClick.current) {
+                                    suppressCheckClick.current = false;
+                                    return;
+                                  }
+                                  if (shiftDrag.current) return;
+                                  toggleSelect(cell.key, colIndex, rowIndex, shiftKey);
+                                }}
+                                setStatus={(status) => setStatus(cell.key, status)}
+                                update={update}
+                                showSchedule={meetings.length > 1}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <span className="text-muted">—</span>
+                    );
+                  const selectedHere = meetings.some((cell) => selected.has(cell.key));
                   const entryCellClass =
                     "min-w-[11rem] border border-line px-1 py-1 transition-colors " +
                     statusClass +
                     " " +
                     dimClass +
                     (focusedColumn ? " ring-1 ring-inset ring-navy-2/40" : "") +
-                    (cell && selected.has(cell.key)
+                    (selectedHere
                       ? " outline outline-2 -outline-offset-2 outline-navy-2"
                       : "");
                   if (spot && typeof spot === "object") {
@@ -1193,6 +1245,7 @@ export function EncodeClient({
           <strong className="text-muted">{unsetCount}</strong> not yet encoded
         </span>
         <button
+          type="button"
           className="btn btn-primary"
           onClick={save}
           disabled={locked || savingOfficial || allCells.length === 0 || hasInvalid}
@@ -1294,6 +1347,7 @@ function EntryControl({
   onToggleCheck,
   setStatus,
   update,
+  showSchedule = false,
 }: {
   cell: EncodeCell;
   value: CellValue | undefined;
@@ -1304,12 +1358,20 @@ function EntryControl({
   onToggleCheck: (shiftKey: boolean) => void;
   setStatus: (status: AttendanceStatus) => void;
   update: (key: string, patch: Partial<CellValue>) => void;
+  // Overlapping meetings must be distinguishable by subject, section and room.
+  showSchedule?: boolean;
 }) {
   const status = value?.status ?? "unset";
   const roomOverrideId = useId();
   const describedBy = invalid ? validationMessageId : undefined;
   return (
     <div className="flex flex-col gap-1">
+      {showSchedule ? (
+        <p className="text-[10px] font-medium leading-tight text-muted">
+          <span className="font-semibold text-navy-2">{cell.subject}</span>
+          {cell.section ? ` · ${cell.section}` : ""} · {cell.room}
+        </p>
+      ) : null}
       <div className="flex items-center gap-1.5">
         <span className="inline-flex min-h-[var(--target-size)] min-w-[var(--target-size)] shrink-0 items-center justify-center">
           <input

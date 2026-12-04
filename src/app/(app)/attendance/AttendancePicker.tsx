@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { displayProgramCode } from "@/lib/college-catalog";
 
 export type PickerProgram = { code: string; name: string | null };
 export type PickerCollege = { code: string; name: string; programs: PickerProgram[] };
@@ -60,7 +61,7 @@ export function AttendancePicker({
           <p className="mt-1">
             CET Programs:{" "}
             <span className="font-medium text-ink">
-              {departmentPrograms.map((p) => p.code).join(", ")}
+              {departmentPrograms.map((p) => displayProgramCode(p.code)).join(", ")}
             </span>
           </p>
         ) : null}
@@ -116,7 +117,7 @@ export function AttendancePicker({
                     className="mt-0.5 rounded border-line"
                   />
                   <span className="min-w-0">
-                    <span className="block font-semibold">{p.code}</span>
+                    <span className="block font-semibold">{displayProgramCode(p.code)}</span>
                     <span className="block truncate text-[11px] text-muted">
                       {p.name ?? "unnamed"}
                     </span>

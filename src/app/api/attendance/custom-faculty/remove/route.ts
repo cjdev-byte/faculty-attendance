@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
+import { publicApiError, withApiErrorHandling } from "@/lib/api-error";
 import { getCurrentUser, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { parseISODate, todayUtc } from "@/lib/dates";
 import { removeFacultyFromSheet } from "@/lib/custom-sheet-faculty";
 import { writeAudit } from "@/lib/audit";
 
-export async function POST(request: Request) {
+export const POST = withApiErrorHandling(async (request: Request) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (!hasPermission(user, PERMISSIONS.ATTENDANCE_PRINT)) {
@@ -36,6 +37,9 @@ export async function POST(request: Request) {
       isCustom,
       userId: user.id,
     });
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: 400 });
+    }
 
     await writeAudit(
       user.id,
@@ -46,8 +50,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, removedType: result.removedType });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to remove faculty from sheet." },
+      { error: publicApiError(err, "Failed to remove faculty from sheet.") },
       { status: 500 },
     );
   }
-}
+});

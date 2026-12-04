@@ -113,8 +113,9 @@ export function emptyDraft(): AttendanceDraftPayload {
 }
 
 // Merge a saved draft with the official rows. Official finalized statuses always
-// win; the draft only fills hours that are still unencoded. This prevents a
-// stale draft from replacing newer attendance work.
+// win; the draft only fills hours that are still unencoded. Draft keys without a
+// current official row are ignored so deleted or rescheduled slots cannot create
+// phantom cells or keep the sheet dirty forever.
 export function mergeDraftWithOfficial<
   T extends { status: AttendanceStatus; reason: string; roomOverride: string },
 >(official: Record<string, T>, draft: AttendanceDraftPayload | null | undefined): Record<string, T> {
@@ -122,10 +123,7 @@ export function mergeDraftWithOfficial<
   if (!draft) return merged;
   for (const [key, draftCell] of Object.entries(draft.cells)) {
     const current = merged[key];
-    if (!current) {
-      merged[key] = draftCell as unknown as T;
-      continue;
-    }
+    if (!current) continue;
     // Official status is authoritative once it has been explicitly encoded.
     const status = current.status !== "unset" ? current.status : draftCell.status;
     merged[key] = {

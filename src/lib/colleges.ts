@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { UNASSIGNED_COLLEGE_VALUE } from "@/lib/college-catalog";
+import { UNASSIGNED_COLLEGE_VALUE, canonicalProgramCode } from "@/lib/college-catalog";
 
 export type ProgramOption = {
   id: number;
@@ -68,19 +68,22 @@ export function normalizeScopeSelection(
   scope: ScopeQuery,
 ): { college: string | null; program: string | null } {
   const college = (scope.college ?? "").trim() || null;
-  const program = (scope.program ?? "").trim() || null;
-  if (!program) return { college, program: null };
+  const rawProgram = (scope.program ?? "").trim() || null;
+  if (!rawProgram) return { college, program: null };
 
-  const inCollege =
+  const targetKey = canonicalProgramCode(rawProgram);
+  const pool =
     college === null
-      ? true
+      ? options.all
       : college === UNASSIGNED_COLLEGE_VALUE
-        ? options.unassigned.some((p) => p.code === program)
-        : (options.colleges.find((c) => c.code === college)?.programs ?? []).some(
-            (p) => p.code === program,
-          );
+        ? options.unassigned
+        : options.colleges.find((c) => c.code === college)?.programs ?? [];
 
-  return inCollege ? { college, program } : { college, program: null };
+  const matched =
+    pool.find((p) => p.code === rawProgram) ??
+    pool.find((p) => canonicalProgramCode(p.code) === targetKey);
+
+  return matched ? { college, program: matched.code } : { college, program: null };
 }
 
 // A where-clause fragment for ScheduleSlot queries. Selecting a college never

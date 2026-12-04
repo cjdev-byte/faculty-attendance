@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { weekdayOfDate } from "@/lib/schedule-query";
 import { termWhere, type Term } from "@/lib/terms";
+import { cetFacultyWhere, isCetFaculty } from "@/lib/cet-faculty";
 
 export type SheetScopeInput = {
   date: string | Date; // YYYY-MM-DD or Date
@@ -55,6 +56,7 @@ export async function searchFacultyForSheet(
     ? await prisma.faculty.findMany({
         where: {
           active: true,
+          ...cetFacultyWhere(),
           OR: [
             { fullName: { contains: q, mode: "insensitive" } },
             { surname: { contains: q, mode: "insensitive" } },
@@ -65,6 +67,7 @@ export async function searchFacultyForSheet(
         orderBy: [{ surname: "asc" }, { fullName: "asc" }],
       })
     : await prisma.customFaculty.findMany({
+        where: { faculty: cetFacultyWhere() },
         include: { faculty: { include: { department: true } } },
         take: 15,
         orderBy: [{ updatedAt: "desc" }],
@@ -134,7 +137,7 @@ export async function searchFacultyForSheet(
 
 // Retrieve custom faculty members manually added to a sheet.
 export async function getCustomFacultyForSheet(sheetKey: string) {
-  return prisma.sheetCustomFaculty.findMany({
+  const entries = await prisma.sheetCustomFaculty.findMany({
     where: {
       sheetKey,
       action: "CUSTOM_ADD",
@@ -145,9 +148,26 @@ export async function getCustomFacultyForSheet(sheetKey: string) {
     },
     orderBy: { createdAt: "asc" },
   });
+
+  // Historical custom rows are preserved in the database, but a non-CET row can
+  // never be rendered on or saved from a CET sheet.
+  return entries.filter((entry) => isCetFaculty(entry.faculty));
 }
 
 export type CustomSheetEntry = Awaited<ReturnType<typeof getCustomFacultyForSheet>>[number];
+
+/**
+ * A custom program choice only applies to faculty with no real meeting on a
+ * sheet. When a scheduled slot exists, its own program is authoritative and
+ * must not be silently reassigned to the manually selected program.
+ */
+export function customFacultyCourseForScheduledSlot<TCourse>(
+  customEntry: { courseId?: number | null; course?: TCourse | null },
+  slot: { courseId: number; course: TCourse },
+): { courseId: number; course: TCourse } {
+  void customEntry;
+  return { courseId: slot.courseId, course: slot.course };
+}
 
 export type AddCustomFacultyResult =
   | { ok: true; sheetEntry: CustomSheetEntry }
@@ -184,6 +204,20 @@ export async function addCustomFacultyToSheet(params: {
   });
   if (!faculty) {
     return { ok: false, error: "Faculty member does not exist in the database." };
+  }
+  if (!isCetFaculty(faculty)) {
+    return {
+      ok: false,
+      error: "Only faculty officially assigned to CET can be added to a CET attendance sheet.",
+    };
+  }
+
+  if (courseId !== undefined && courseId !== null) {
+    const course = await prisma.course.findUnique({
+      where: { id: courseId },
+      select: { id: true },
+    });
+    if (!course) return { ok: false, error: "Program does not exist in the database." };
   }
 
   // Check if already on this sheet
@@ -241,8 +275,19 @@ export async function removeFacultyFromSheet(params: {
   facultyId: number;
   isCustom: boolean;
   userId?: number | null;
-}) {
+}): Promise<
+  | { ok: true; removedType: "custom" | "excluded" }
+  | { ok: false; error: string }
+> {
   const { sheetKey, date, facultyId, isCustom, userId } = params;
+
+  const faculty = await prisma.faculty.findUnique({
+    where: { id: facultyId },
+    include: { department: true },
+  });
+  if (!faculty || !isCetFaculty(faculty)) {
+    return { ok: false, error: "Only faculty officially assigned to CET can appear on this sheet." };
+  }
 
   if (isCustom) {
     // Delete sheet association only; master faculty and reusable pool remain intact
@@ -271,7 +316,18 @@ export async function removeFacultyFromSheet(params: {
 }
 
 // Restore an excluded faculty member back to the sheet.
-export async function restoreExcludedFacultyOnSheet(sheetKey: string, facultyId: number) {
+export async function restoreExcludedFacultyOnSheet(
+  sheetKey: string,
+  facultyId: number,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const faculty = await prisma.faculty.findUnique({
+    where: { id: facultyId },
+    include: { department: true },
+  });
+  if (!faculty || !isCetFaculty(faculty)) {
+    return { ok: false, error: "Only faculty officially assigned to CET can appear on this sheet." };
+  }
+
   await prisma.sheetCustomFaculty.deleteMany({
     where: { sheetKey, facultyId, action: "EXCLUDED" },
   });

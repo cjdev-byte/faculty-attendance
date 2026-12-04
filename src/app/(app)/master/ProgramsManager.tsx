@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { FolderPlus, Trash2 } from "lucide-react";
+import { UNASSIGNED_COLLEGE_VALUE } from "@/lib/college-catalog";
 import { ActionForm } from "../ActionForm";
 import { SearchForm } from "../SearchForm";
 import { ScrollArea } from "../ScrollArea";
@@ -16,27 +17,30 @@ export type CourseData = {
   college: { code: string; name: string } | null;
 };
 
+type CollegeOption = { id: number; code: string; name: string };
+
 export function ProgramsManager({
   courses,
+  colleges,
   canManage,
   cq,
   hiddenParams,
 }: {
   courses: CourseData[];
+  colleges: CollegeOption[];
   canManage: boolean;
   cq: string;
   hiddenParams: { fq?: string; rq?: string; tab?: string };
 }) {
   const [addOpen, setAddOpen] = useState(false);
+  const defaultCollege = colleges[0]?.id ?? UNASSIGNED_COLLEGE_VALUE;
 
   return (
     <section className="card min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="section-title">CET Programs ({courses.length})</h2>
-          <p className="text-xs text-muted">
-            Academic programs under the College of Engineering and Technology.
-          </p>
+          <h2 className="section-title">Programs ({courses.length})</h2>
+          <p className="text-xs text-muted">Academic programs and their assigned college.</p>
         </div>
         {canManage ? (
           <button
@@ -70,7 +74,7 @@ export function ProgramsManager({
                 <button type="button">Name</button>
               </th>
               <th scope="col">
-                <button type="button">Department</button>
+                <button type="button">College</button>
               </th>
               {canManage ? (
                 <th scope="col" className="text-right" aria-label="Actions">
@@ -85,7 +89,7 @@ export function ProgramsManager({
                 <td className="font-semibold text-navy">{c.code}</td>
                 <td>{c.name || <span className="text-muted italic">—</span>}</td>
                 <td className="whitespace-nowrap text-xs font-medium text-navy">
-                  {c.college?.code ?? "CET"}
+                  {c.college ? `${c.college.code} — ${c.college.name}` : "Unassigned"}
                 </td>
                 {canManage ? (
                   <td className="whitespace-nowrap text-right align-middle">
@@ -99,6 +103,7 @@ export function ProgramsManager({
                         fields={{ id: c.id }}
                         confirm={`Delete program ${c.code}? This cannot be undone.`}
                         confirmTitle={`Delete program ${c.code}`}
+                        pendingLabel="Deleting…"
                       />
                     </div>
                   </td>
@@ -120,8 +125,8 @@ export function ProgramsManager({
       <ActionModal
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        title="Add CET Program"
-        description="Register an academic degree or specialization program under CET."
+        title="Add program"
+        description="Register an academic degree or specialization program and its college."
       >
         <ActionForm
           action={async (formData) => {
@@ -130,6 +135,7 @@ export function ProgramsManager({
             return res;
           }}
           submitLabel="Add program"
+          pendingLabel="Adding program…"
           resetOnSuccess
         >
           <div className="space-y-3">
@@ -156,6 +162,24 @@ export function ProgramsManager({
                 className="input"
                 placeholder="e.g. Bachelor of Science in Information Technology"
               />
+            </div>
+            <div>
+              <label className="label" htmlFor="program-college">
+                College
+              </label>
+              <select
+                id="program-college"
+                name="collegeId"
+                className="input"
+                defaultValue={String(defaultCollege)}
+              >
+                <option value={UNASSIGNED_COLLEGE_VALUE}>Unassigned</option>
+                {colleges.map((college) => (
+                  <option key={college.id} value={college.id}>
+                    {college.code} — {college.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         </ActionForm>

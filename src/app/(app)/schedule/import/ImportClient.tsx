@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   AlertTriangle,
@@ -15,6 +16,7 @@ import { toast } from "sonner";
 import { useConfirm } from "../../confirm";
 import { IconButton } from "@/components/ui";
 import type { CommitResult, ImportPlan, PlannedSlot } from "@/lib/import";
+import { displayProgramCode } from "@/lib/college-catalog";
 import { WEEKDAY_SHORT } from "@/lib/dates";
 import {
   IMPORT_RANGE_OPTIONS,
@@ -49,8 +51,8 @@ type DuplicateImport = {
   message?: string;
 };
 
-type ImportErrorKind = "validation" | "preview" | "duplicate" | "commit";
-type ImportOperation = "preview" | "commit" | null;
+  type ImportErrorKind = "validation" | "preview" | "duplicate" | "commit" | "classify";
+type ImportOperation = "preview" | "commit" | "classify" | null;
 
 type ImportHistoryEntry = {
   id: number;
@@ -140,6 +142,11 @@ const ERROR_COPY: Record<
     hint: "Nothing was saved. Review the import history, then use “Import anyway” only if this repeat is intentional.",
     icon: AlertTriangle,
   },
+  classify: {
+    title: "Classification failed",
+    hint: "The workbook was not saved. Review the classification details, then try again.",
+    icon: AlertCircle,
+  },
   commit: {
     title: "Import failed",
     hint: "Review the server message and try again after correcting the cause.",
@@ -192,6 +199,12 @@ export function ImportClient({
   const [facultyAssignments, setFacultyAssignments] = useState<Record<string, number>>({});
   const [reprocessOnly, setReprocessOnly] = useState(false);
   const { confirm, dialog } = useConfirm();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!termWarning) return;
+    toast.warning(termWarning, { id: "schedule-import-warning", duration: 6000 });
+  }, [termWarning]);
 
   function resetPreview() {
     setPlan(null);
@@ -204,11 +217,16 @@ export function ImportClient({
     setPreviewPeriod(null);
     setPreviewRange(null);
     setFacultyAssignments({});
+    toast.dismiss("schedule-import-validation");
+    toast.dismiss("schedule-import-warning");
   }
 
   function showError(message: string, kind: ImportErrorKind) {
     setError(message);
     setErrorKind(kind);
+    if (kind === "validation") {
+      toast.warning(message, { id: "schedule-import-validation", duration: 5000 });
+    }
   }
 
   function startAnotherImport() {
@@ -412,7 +430,7 @@ export function ImportClient({
         title: reprocessOnly ? "Reprocess schedules?" : "Import schedules?",
         message: reprocessOnly
           ? `Reprocess ${scopeLabel} from this file into ${termLabel}? Only meetings that already exist in this semester are updated. No new slots and no attendance records are written.`
-          : `Import ${scopeLabel} from this file into ${termLabel} for${rangeLabel}? Existing schedules in that semester are updated, never deleted. Blank attendance rows will be created only inside that range; already encoded attendance is never changed. Conflicts are always checked across every department in the file.`,
+          : `Import ${scopeLabel} from this file into ${termLabel} for${rangeLabel}? Existing schedules in that semester are updated, never deleted. Blank attendance rows will be created only inside that range; already encoded attendance is never changed. Instructor conflicts are reported across every department in the file and will be imported as warnings requiring administrative review.`,
         confirmLabel: reprocessOnly ? "Reprocess" : "Import",
       }))
     )
@@ -451,10 +469,22 @@ export function ImportClient({
       setPlan(null);
       setDuplicateImport(null);
       const written = data.result.created + data.result.updated;
+      const conflictWarnings = data.result.conflictWarnings ?? 0;
       toast.success(
-        `${reprocessOnly ? "Reprocess" : "Import"} complete — ${written} schedule ${written === 1 ? "entry" : "entries"} written.`,
+        `${
+          reprocessOnly ? "Reprocess" : "Import"
+        } complete — ${written} schedule ${written === 1 ? "entry" : "entries"} written.${
+          conflictWarnings > 0
+            ? ` ${conflictWarnings} instructor conflict warning${
+                conflictWarnings === 1 ? "" : "s"
+              } imported for administrative review.`
+            : ""
+        }`,
         { id: "schedule-import-success" },
       );
+      // Import history and the schedule views are server-rendered; refresh the
+      // current route so the new batch is visible without a hard reload.
+      router.refresh();
     } catch (e) {
       const message = e instanceof Error ? e.message : "Import failed.";
       showError(message, "commit");
@@ -691,11 +721,16 @@ export function ImportClient({
             disabled={!file || loading}
             aria-busy={operation === "preview"}
           >
-            {operation === "preview"
-              ? "Generating preview…"
-              : plan
-                ? "Regenerate preview"
-                : "Preview import"}
+            {operation === "preview" ? (
+              <progress className="loading-spinner" aria-hidden />
+            ) : null}
+            <span>
+              {operation === "preview"
+                ? "Generating preview…"
+                : plan
+                  ? "Regenerate preview"
+                  : "Preview import"}
+            </span>
           </button>
         </div>
 
@@ -845,7 +880,10 @@ export function ImportClient({
             disabled={loading}
             aria-busy={operation === "commit"}
           >
-            {operation === "commit" ? "Importing anyway…" : "Import anyway"}
+            {operation === "commit" ? (
+              <progress className="loading-spinner" aria-hidden />
+            ) : null}
+            <span>{operation === "commit" ? "Importing anyway…" : "Import anyway"}</span>
           </button>
         </div>
       ) : null}
@@ -950,6 +988,17 @@ export function ImportClient({
               <div>
                 <dt className="inline font-semibold text-navy">New slots skipped:</dt>{" "}
                 <dd className="inline tabular-nums">{result.skippedNew}</dd>
+              </div>
+            ) : null}
+            {result.conflictWarnings > 0 ? (
+              <div className="sm:col-span-2">
+                <dt className="inline font-semibold text-amber-800">
+                  Instructor conflicts imported:
+                </dt>{" "}
+                <dd className="inline tabular-nums text-amber-800">
+                  {result.conflictWarnings} — review the schedule and correct the source workbook
+                  before the next import
+                </dd>
               </div>
             ) : null}
             {result.ambiguousUnlinked > 0 ? (
@@ -1155,6 +1204,7 @@ function PlanView({
   const unresolvedAmbiguous = ambiguousEntries.filter(
     (entry) => !entry.candidates.some((candidate) => candidate.facultyId === facultyAssignments[entry.key]),
   );
+  const conflictWarnings = plan.conflicts.filter((conflict) => conflict.severity === "warning");
   const scopeRows = scopeMapping.reduce((n, m) => n + m.rows, 0);
   const scopeLabel = scopeProgram
     ? scopeProgram
@@ -1175,6 +1225,9 @@ function PlanView({
   const sourceMismatch = plan.targetTerm
     ? plan.sourceSemesters.filter((entry) => entry.semester !== plan.targetTerm!.semester)
     : [];
+  const sharedSubjectReviews = plan.solidFaculty.subjects.filter(
+    (subject) => subject.class === "SHARED-REVIEW",
+  );
 
   const errorsByRow = groupMessagesByRow(plan.errors);
   const warningsByRow = groupMessagesByRow(plan.warnings);
@@ -1184,11 +1237,21 @@ function PlanView({
     { label: "Invalid rows", value: s.errorRows, icon: AlertCircle, tone: "text-red-700" },
     { label: "Rows with warnings", value: s.warningRows, icon: AlertTriangle, tone: "text-amber-700" },
   ];
-  const ReadinessIcon =
-    unresolvedAmbiguous.length > 0 ? AlertCircle : scopeChanges === 0 ? Info : CheckCircle2;
-  const readinessTone =
-    unresolvedAmbiguous.length > 0
-      ? "text-red-700"
+  // Only ambiguous instructor identities make an import unsafe. Schedule
+  // conflicts are review warnings; the administrator can still import and then
+  // generate and encode attendance for the rest of the schedule.
+  const blocked = unresolvedAmbiguous.length > 0;
+  const ReadinessIcon = blocked
+    ? AlertCircle
+    : conflictWarnings.length > 0
+      ? AlertTriangle
+      : scopeChanges === 0
+        ? Info
+        : CheckCircle2;
+  const readinessTone = blocked
+    ? "text-red-700"
+    : conflictWarnings.length > 0
+      ? "text-amber-700"
       : scopeChanges === 0
         ? "text-muted"
         : "text-green-700";
@@ -1220,6 +1283,16 @@ function PlanView({
           })}
         </div>
       </div>
+
+      {!plan.solidFaculty.reliable ? (
+        <div className="alert alert-warn" role="status">
+          <strong>Program classification is unreliable.</strong>{" "}
+          {plan.solidFaculty.warning ??
+            "The workbook does not contain enough non-CET course data to classify shared subjects."}{" "}
+          Program rosters will use the existing CET-only fallback until a reliable full-workbook
+          snapshot is available.
+        </div>
+      ) : null}
 
       {plan.targetTerm ? (
         <p className="text-sm text-muted">
@@ -1318,6 +1391,17 @@ function PlanView({
             section before this import can be confirmed.
           </p>
         ) : null}
+        {conflictWarnings.length > 0 ? (
+          <p
+            className="status-inline border-amber-200 bg-amber-50 text-amber-800"
+            role="status"
+          >
+            {conflictWarnings.length} confirmed instructor conflict
+            {conflictWarnings.length === 1 ? "" : "s"} will be imported as warning
+            {conflictWarnings.length === 1 ? "" : "s"} for administrative review. Nothing was
+            auto-resolved; correct the source workbook before the next import.
+          </p>
+        ) : null}
       </div>
 
       <div className="card space-y-3">
@@ -1371,7 +1455,7 @@ function PlanView({
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Conflicts" value={s.conflicts} tone={s.conflicts ? "red" : undefined} />
+        <Stat label="Conflicts" value={s.conflicts} tone={s.conflicts ? "amber" : undefined} />
         <Stat label="Combined" value={s.combinedClasses} />
         <Stat label="Duplicate records" value={s.duplicateSchedules} />
         <Stat label="No room yet (TBA)" value={s.tbaClassrooms} />
@@ -1577,10 +1661,14 @@ function PlanView({
       ) : null}
 
       {plan.conflicts.length ? (
-        <Section title={`Confirmed instructor conflicts (${plan.conflicts.length})`} tone="red">
+        <Section
+          title={`Instructor conflict warnings (${plan.conflicts.length})`}
+          tone="amber"
+        >
           <p className="mb-2 text-xs text-muted">
-            The same instructor is booked for two different classes at the same time. Nothing was
-            auto-resolved — fix these before committing, or change the schedule after importing.
+            The same instructor is booked for two different classes at the same time. These slots
+            will still be imported as warnings that require administrative review; nothing was
+            auto-resolved. Correct the source workbook before the next import.
           </p>
           <ul className="space-y-1">
             {plan.conflicts.slice(0, 200).map((c, i) => (
@@ -1589,7 +1677,7 @@ function PlanView({
           </ul>
           {plan.conflicts.length > 200 ? (
             <p className="mt-2 text-xs text-muted">
-              Showing the first 200 of {plan.conflicts.length} conflicts.
+              Showing the first 200 of {plan.conflicts.length} conflict warnings.
             </p>
           ) : null}
         </Section>
@@ -1709,6 +1797,52 @@ function PlanView({
                   {e.row > 0 ? `Row ${e.row}` : "Workbook"}
                 </span>
                 <span>{e.message}</span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+
+      {plan.solidFaculty.evidence?.conflicts.length ? (
+        <Section
+          title={`Cross-sheet classification conflicts (${plan.solidFaculty.evidence.conflicts.length})`}
+          tone="amber"
+        >
+          <p className="mb-2 text-xs text-muted">
+            Multiple sheets contained the same CN, Subject, Section, and Course with differing
+            instructors or schedules. Both records were preserved for classification evidence.
+          </p>
+          <ul className="space-y-1 text-xs">
+            {plan.solidFaculty.evidence.conflicts.slice(0, 50).map((conflict) => (
+              <li key={conflict.key}>
+                CN {conflict.cn} · {conflict.subject} · {displayProgramCode(conflict.courseCode)} (
+                {conflict.reason}):{" "}
+                {conflict.records
+                  .map(
+                    (r) =>
+                      `${r.sheetName}#${r.rowNumber} [${r.instructor || "TBA"} | ${r.schedule || "no sched"}]`,
+                  )
+                  .join(" vs ")}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+
+      {sharedSubjectReviews.length ? (
+        <Section title={`Shared subjects requiring review (${sharedSubjectReviews.length})`} tone="amber">
+          <p className="mb-2 text-xs text-muted">
+            These subject codes have only weak non-CET evidence. They remain unclassified for
+            program-roster decisions until an administrator records a subject override.
+          </p>
+          <ul className="space-y-1.5 text-xs">
+            {sharedSubjectReviews.map((subject) => (
+              <li key={subject.subject}>
+                <strong>{subject.subject}</strong>
+                {" — "}
+                {subject.nonCetCourses} non-CET course
+                {subject.nonCetCourses === 1 ? "" : "s"}; CET programs:{" "}
+                {subject.cetPrograms.map(displayProgramCode).join(", ")}
               </li>
             ))}
           </ul>
@@ -1871,37 +2005,57 @@ function PlanView({
                     ? reprocessOnly
                       ? "No already-imported meeting in this scope needs an update. Uncheck reprocess or choose another college or course."
                       : "Nothing to write in this scope — choose another college or course."
-                    : `Ready — ${scopeChanges} change${scopeChanges === 1 ? "" : "s"} in ${scopeLabel} will be written only after confirmation.`}
+                    : conflictWarnings.length > 0
+                      ? `Ready with review — ${conflictWarnings.length} instructor conflict warning${
+                          conflictWarnings.length === 1 ? "" : "s"
+                        } will be imported for administrative review; ${scopeChanges} change${
+                          scopeChanges === 1 ? "" : "s"
+                        } in ${scopeLabel} will be written only after confirmation.`
+                      : `Ready — ${scopeChanges} change${scopeChanges === 1 ? "" : "s"} in ${scopeLabel} will be written only after confirmation.`}
               </p>
             </div>
           </div>
           <button
             className="btn btn-primary"
             onClick={onConfirm}
-            disabled={loading || scopeChanges === 0 || unresolvedAmbiguous.length > 0}
+            disabled={loading || scopeChanges === 0 || blocked}
             aria-describedby="import-readiness"
             aria-busy={operation === "commit"}
           >
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-            {operation === "commit"
-              ? reprocessOnly
-                ? "Reprocessing…"
-                : "Importing…"
-              : unresolvedAmbiguous.length > 0
-                ? `Resolve ${unresolvedAmbiguous.length} ambiguous name${
-                    unresolvedAmbiguous.length === 1 ? "" : "s"
-                  } first`
-                : scopeChanges === 0
-                  ? reprocessOnly
-                    ? "Nothing to reprocess"
-                    : "No changes to import"
-                  : reprocessOnly
-                    ? `Reprocess existing slots (${scopeChanges} update${
-                        scopeChanges === 1 ? "" : "s"
-                      } in ${scopeLabel})`
-                    : `Confirm import (${scopeChanges} change${
-                        scopeChanges === 1 ? "" : "s"
-                      } in ${scopeLabel})`}
+            {operation === "commit" ? (
+              <progress className="loading-spinner" aria-hidden />
+            ) : (
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>
+              {operation === "commit"
+                ? reprocessOnly
+                  ? "Reprocessing…"
+                  : "Importing…"
+                : unresolvedAmbiguous.length > 0
+                  ? `Resolve ${unresolvedAmbiguous.length} ambiguous name${
+                      unresolvedAmbiguous.length === 1 ? "" : "s"
+                    } first`
+                  : scopeChanges === 0
+                    ? reprocessOnly
+                      ? "Nothing to reprocess"
+                      : "No changes to import"
+                    : conflictWarnings.length > 0
+                      ? reprocessOnly
+                        ? `Reprocess with warnings (${scopeChanges} update${
+                            scopeChanges === 1 ? "" : "s"
+                          } in ${scopeLabel})`
+                        : `Import with warnings (${scopeChanges} change${
+                            scopeChanges === 1 ? "" : "s"
+                          } in ${scopeLabel})`
+                      : reprocessOnly
+                        ? `Reprocess existing slots (${scopeChanges} update${
+                            scopeChanges === 1 ? "" : "s"
+                          } in ${scopeLabel})`
+                        : `Confirm import (${scopeChanges} change${
+                            scopeChanges === 1 ? "" : "s"
+                          } in ${scopeLabel})`}
+            </span>
           </button>
         </div>
       </div>

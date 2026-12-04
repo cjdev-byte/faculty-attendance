@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
+import { publicApiError, withApiErrorHandling } from "@/lib/api-error";
 import { getCurrentUser, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { parseISODate, todayUtc } from "@/lib/dates";
 import { addCustomFacultyToSheet } from "@/lib/custom-sheet-faculty";
 import { writeAudit } from "@/lib/audit";
 
-export async function POST(request: Request) {
+export const POST = withApiErrorHandling(async (request: Request) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (!hasPermission(user, PERMISSIONS.ATTENDANCE_PRINT)) {
@@ -16,18 +17,25 @@ export async function POST(request: Request) {
     sheetKey?: string;
     date?: string;
     facultyId?: number;
-    courseId?: number | null;
+    courseId?: unknown;
     notes?: string;
   } | null;
 
   const sheetKey = String(body?.sheetKey ?? "").trim();
   const facultyId = Number(body?.facultyId);
   const date = parseISODate(body?.date ?? null) ?? todayUtc();
-  const courseId = body?.courseId ? Number(body.courseId) : null;
+  const rawCourseId = body?.courseId;
+  const courseId =
+    rawCourseId === null || rawCourseId === undefined || rawCourseId === ""
+      ? null
+      : Number(rawCourseId);
   const notes = body?.notes ? String(body.notes).trim() : undefined;
 
   if (!sheetKey || !Number.isInteger(facultyId) || facultyId <= 0) {
     return NextResponse.json({ error: "Invalid sheet key or faculty ID." }, { status: 400 });
+  }
+  if (courseId !== null && (!Number.isInteger(courseId) || courseId <= 0)) {
+    return NextResponse.json({ error: "Invalid program selection." }, { status: 400 });
   }
 
   try {
@@ -53,8 +61,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, sheetEntry: result.sheetEntry });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to add faculty to sheet." },
+      { error: publicApiError(err, "Failed to add faculty to sheet.") },
       { status: 500 },
     );
   }
-}
+});

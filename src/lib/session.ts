@@ -3,26 +3,39 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import type { PermissionKey } from "@/lib/permissions";
+import { canUseAppWithSession, passwordChangeRequiredMessage } from "@/lib/session-policy";
+import { resolveSessionSecret } from "@/lib/session-secret";
 
 const COOKIE_NAME = "fa_session";
 const MAX_AGE_SECONDS = 60 * 60 * 12; // 12 hours
 
 function secret(): string {
-  return process.env.SESSION_SECRET || process.env.NEXTAUTH_SECRET || "dev-insecure-secret-change-me";
+  return resolveSessionSecret();
 }
 
 function sign(payload: string): string {
   return crypto.createHmac("sha256", secret()).update(payload).digest("base64url");
 }
 
-function createToken(userId: number): string {
+/** A non-reversible fingerprint of the current password hash. */
+function passwordVersion(passwordHash: string): string {
+  return crypto.createHash("sha256").update(passwordHash).digest("base64url").slice(0, 24);
+}
+
+function createToken(userId: number, passwordHash: string): string {
   const payload = Buffer.from(
-    JSON.stringify({ uid: userId, exp: Date.now() + MAX_AGE_SECONDS * 1000 }),
+    JSON.stringify({
+      uid: userId,
+      exp: Date.now() + MAX_AGE_SECONDS * 1000,
+      pv: passwordVersion(passwordHash),
+    }),
   ).toString("base64url");
   return `${payload}.${sign(payload)}`;
 }
 
-function readToken(token: string): number | null {
+type SessionPayload = { uid: number; exp: number; pv: string };
+
+function readToken(token: string): SessionPayload | null {
   const [payload, signature] = token.split(".");
   if (!payload || !signature) return null;
   const expected = sign(payload);
@@ -30,12 +43,11 @@ function readToken(token: string): number | null {
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
-    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
-      uid: number;
-      exp: number;
-    };
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as SessionPayload;
+    if (!Number.isInteger(data.uid) || data.uid <= 0) return null;
     if (!data.exp || data.exp < Date.now()) return null;
-    return data.uid;
+    if (typeof data.pv !== "string" || !data.pv) return null;
+    return data;
   } catch {
     return null;
   }
@@ -48,9 +60,9 @@ function isSecureCookie(): boolean {
   return process.env.NODE_ENV === "production";
 }
 
-export async function createSessionCookie(userId: number) {
+export async function createSessionCookie(userId: number, passwordHash: string) {
   const store = await cookies();
-  store.set(COOKIE_NAME, createToken(userId), {
+  store.set(COOKIE_NAME, createToken(userId, passwordHash), {
     httpOnly: true,
     sameSite: "lax",
     secure: isSecureCookie(),
@@ -74,7 +86,7 @@ export type CurrentUser = {
   permissions: string[];
 };
 
-async function loadUser(userId: number): Promise<CurrentUser | null> {
+async function loadUser(userId: number, expectedPasswordVersion?: string): Promise<CurrentUser | null> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     include: {
@@ -90,6 +102,11 @@ async function loadUser(userId: number): Promise<CurrentUser | null> {
     },
   });
   if (!user || !user.active) return null;
+  // A password change or administrator reset rewrites passwordHash, so tokens
+  // issued before that write stop resolving immediately.
+  if (expectedPasswordVersion && passwordVersion(user.passwordHash) !== expectedPasswordVersion) {
+    return null;
+  }
   const roles = user.userRoles.map((ur) => ur.role.name);
   const permissions = Array.from(
     new Set(
@@ -107,18 +124,34 @@ async function loadUser(userId: number): Promise<CurrentUser | null> {
   };
 }
 
-export async function getCurrentUser(): Promise<CurrentUser | null> {
+async function readCurrentUser(): Promise<CurrentUser | null> {
   const store = await cookies();
   const token = store.get(COOKIE_NAME)?.value;
   if (!token) return null;
-  const uid = readToken(token);
-  if (!uid) return null;
-  return loadUser(uid);
+  const payload = readToken(token);
+  if (!payload) return null;
+  return loadUser(payload.uid, payload.pv);
+}
+
+/**
+ * Default session view for application pages, server actions and API routes.
+ * A signed-in user who still has to change a temporary password is treated as
+ * not authorized until that change is complete.
+ */
+export async function getCurrentUser(): Promise<CurrentUser | null> {
+  const user = await readCurrentUser();
+  return canUseAppWithSession(user) ? user : null;
+}
+
+/** Only for the login and change-password flows themselves. */
+export async function getPasswordChangeUser(): Promise<CurrentUser | null> {
+  return readCurrentUser();
 }
 
 export async function requireUser(): Promise<CurrentUser> {
-  const user = await getCurrentUser();
+  const user = await getPasswordChangeUser();
   if (!user) redirect("/login");
+  if (!canUseAppWithSession(user)) redirect("/change-password");
   return user;
 }
 
@@ -136,8 +169,9 @@ export async function requirePermission(permission: PermissionKey): Promise<Curr
 
 // For server actions / route handlers: throws instead of redirecting.
 export async function assertPermission(permission: PermissionKey): Promise<CurrentUser> {
-  const user = await getCurrentUser();
+  const user = await getPasswordChangeUser();
   if (!user) throw new Error("Not authenticated");
+  if (!canUseAppWithSession(user)) throw new Error(passwordChangeRequiredMessage());
   if (!hasPermission(user, permission)) throw new Error("Not authorized");
   return user;
 }

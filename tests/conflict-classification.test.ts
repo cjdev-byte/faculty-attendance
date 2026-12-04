@@ -108,7 +108,7 @@ describe("B. classification", () => {
     ]);
     expect(found).toHaveLength(1);
     expect(found[0].kind).toBe("DUPLICATE");
-    expect(found[0].blocking).toBe(false);
+    expect(found[0].severity).toBe("info");
     expect(detectFacultyConflicts([slot({ cn: "48146" }), slot({ cn: "48146" })])).toEqual([]);
   });
 
@@ -130,7 +130,7 @@ describe("B. classification", () => {
     ]);
     expect(found).toHaveLength(1);
     expect(found[0].kind).toBe("COMBINED");
-    expect(found[0].blocking).toBe(false);
+    expect(found[0].severity).toBe("info");
   });
 
   it("treats different subjects at once as a hard conflict", () => {
@@ -140,7 +140,7 @@ describe("B. classification", () => {
     ]);
     expect(found).toHaveLength(1);
     expect(found[0].kind).toBe("CONFLICT");
-    expect(found[0].blocking).toBe(true);
+    expect(found[0].severity).toBe("warning");
   });
 
   it("merges a six-section shared block into one combined finding", () => {
@@ -169,7 +169,7 @@ describe("B. classification", () => {
       slot({ cn: "44018", subject: "GE205", section: "IT2_B1S1202627" }),
     ]);
     expect(found[0].kind).toBe("CONFLICT");
-    expect(found[0].blocking).toBe(true);
+    expect(found[0].severity).toBe("warning");
   });
 });
 
@@ -237,7 +237,7 @@ describe("D. real workbook: review categories", () => {
   it("never reports the same class twice as a conflict", () => {
     for (const c of plan.conflicts) {
       expect(c.a.cn).not.toBe(c.b.cn);
-      expect(c.blocking).toBe(true);
+      expect(c.severity).toBe("warning");
     }
   });
 

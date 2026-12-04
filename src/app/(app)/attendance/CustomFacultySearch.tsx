@@ -3,8 +3,10 @@
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
+import { toast } from "sonner";
 import { IconButton } from "@/components/ui";
 import type { FacultySearchResult } from "@/lib/custom-sheet-faculty";
+import { facultyIdsParam } from "@/lib/faculty-ids";
 
 export function CustomFacultySearch({
   sheetKey,
@@ -32,14 +34,12 @@ export function CustomFacultySearch({
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
-    null,
-  );
   const [, startTransition] = useTransition();
   const containerRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
   const courseSelectId = useId();
   const [activeIndex, setActiveIndex] = useState(-1);
+  const currentIdsKey = facultyIdsParam(currentFacultyIds);
 
   const isDisabled = (item: FacultySearchResult) =>
     item.isAlreadyOnSheet || currentFacultyIds.includes(item.id);
@@ -69,7 +69,6 @@ export function CustomFacultySearch({
     setSelectedFaculty(item);
     setIsOpen(false);
     setActiveIndex(-1);
-    setFeedback(null);
   }
 
   // Close dropdown on outside click
@@ -96,7 +95,7 @@ export function CustomFacultySearch({
           date,
           schoolYear,
           semester,
-          currentIds: currentFacultyIds.join(","),
+          currentIds: currentIdsKey,
         });
         const res = await fetch(`/api/attendance/custom-faculty/search?${params.toString()}`);
         if (!res.ok) throw new Error("Failed to search faculty");
@@ -122,20 +121,18 @@ export function CustomFacultySearch({
       active = false;
       clearTimeout(timer);
     };
-  }, [query, date, schoolYear, semester, currentFacultyIds]);
+  }, [query, date, schoolYear, semester, currentIdsKey]);
 
   async function handleAdd() {
     if (!selectedFaculty) return;
     if (selectedFaculty.isAlreadyOnSheet || currentFacultyIds.includes(selectedFaculty.id)) {
-      setFeedback({
-        type: "error",
-        message: `${selectedFaculty.fullName} is already included in this attendance sheet.`,
+      toast.warning(`${selectedFaculty.fullName} is already included in this attendance sheet.`, {
+        id: "custom-faculty-already-on-sheet",
       });
       return;
     }
 
     setSubmitting(true);
-    setFeedback(null);
     try {
       const res = await fetch("/api/attendance/custom-faculty/add", {
         method: "POST",
@@ -152,9 +149,8 @@ export function CustomFacultySearch({
         throw new Error(data.error ?? "Could not add faculty to sheet.");
       }
 
-      setFeedback({
-        type: "success",
-        message: `Added ${selectedFaculty.fullName} to attendance sheet.`,
+      toast.success(`Added ${selectedFaculty.fullName} to attendance sheet.`, {
+        id: "custom-faculty-add-success",
       });
       setSelectedFaculty(null);
       setQuery("");
@@ -165,9 +161,9 @@ export function CustomFacultySearch({
         router.refresh();
       });
     } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err instanceof Error ? err.message : "Failed to add faculty.",
+      toast.error(err instanceof Error ? err.message : "Failed to add faculty.", {
+        id: "custom-faculty-add-error",
+        duration: 5000,
       });
     } finally {
       setSubmitting(false);
@@ -199,7 +195,6 @@ export function CustomFacultySearch({
               setQuery(e.target.value);
               setIsOpen(true);
               setActiveIndex(-1);
-              setFeedback(null);
             }}
             onFocus={() => {
               setIsOpen(true);
@@ -359,21 +354,12 @@ export function CustomFacultySearch({
           disabled={!selectedFaculty || submitting || selectedFaculty.isAlreadyOnSheet}
           onClick={handleAdd}
           className="btn btn-primary text-xs py-1.5 px-3 shrink-0"
+          aria-busy={submitting}
         >
-          {submitting ? "Adding..." : "+ Add"}
+          {submitting ? <progress className="loading-spinner" aria-hidden /> : null}
+          <span>{submitting ? "Adding to sheet…" : "+ Add"}</span>
         </button>
       </div>
-
-      {feedback ? (
-        <div
-          role={feedback.type === "success" ? "status" : "alert"}
-          className={`status-inline mt-1.5 shadow-sm ${
-            feedback.type === "success" ? "status-inline-success" : "status-inline-error"
-          }`}
-        >
-          {feedback.message}
-        </div>
-      ) : null}
     </div>
   );
 }

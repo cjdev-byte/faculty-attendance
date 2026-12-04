@@ -105,6 +105,7 @@ export function RoomsManager({
                         fields={{ id: r.id }}
                         confirm={`Delete room ${r.code}? This cannot be undone.`}
                         confirmTitle={`Delete room ${r.code}`}
+                        pendingLabel="Deleting…"
                       />
                     </div>
                   </td>
@@ -136,6 +137,7 @@ export function RoomsManager({
             return res;
           }}
           submitLabel="Add room"
+          pendingLabel="Adding room…"
           resetOnSuccess
         >
           <div className="space-y-3">

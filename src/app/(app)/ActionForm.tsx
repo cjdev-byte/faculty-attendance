@@ -2,6 +2,7 @@
 
 import { useActionState, useRef, type ReactNode } from "react";
 import { useConfirm } from "./confirm";
+import { actionFeedbackClass, actionFeedbackRole } from "./action-feedback";
 import type { ActionResult } from "@/app/(app)/master/actions";
 
 type Action = (formData: FormData) => Promise<ActionResult>;
@@ -10,37 +11,35 @@ export function ActionForm({
   action,
   children,
   submitLabel = "Save",
+  pendingLabel = "Saving…",
   className = "",
   resetOnSuccess = false,
 }: {
   action: Action;
   children: ReactNode;
   submitLabel?: string;
+  pendingLabel?: string;
   className?: string;
   resetOnSuccess?: boolean;
 }) {
-  const [state, formAction, pending] = useActionState(
-    async (_prev: ActionResult | null, formData: FormData) => action(formData),
-    null,
-  );
+  const runAction = async (_prev: ActionResult | null, formData: FormData) =>
+    await action(formData);
+  const [state, formAction, pending] = useActionState(runAction, null);
+  // Remount only the fields after a successful reset so the fields clear while
+  // the single inline live region below keeps the success message visible.
+  const fieldsKey = resetOnSuccess && state?.ok ? state.message : "initial";
 
   return (
-    <form
-      action={formAction}
-      className={className}
-      key={resetOnSuccess && state?.ok ? state.message : undefined}
-    >
-      {children}
+    <form action={formAction} className={className}>
+      <div key={fieldsKey}>{children}</div>
       {state ? (
-        <p
-          role={state.ok ? "status" : "alert"}
-          className={"mt-2 status-inline " + (state.ok ? "status-inline-success" : "status-inline-error")}
-        >
+        <p role={actionFeedbackRole(state)} className={"mt-2 " + actionFeedbackClass(state)}>
           {state.message}
         </p>
       ) : null}
-      <button type="submit" className="btn btn-primary mt-2" disabled={pending}>
-        {pending ? "Saving…" : submitLabel}
+      <button type="submit" className="btn btn-primary mt-2" disabled={pending} aria-busy={pending}>
+        {pending ? <progress className="loading-spinner" aria-hidden /> : null}
+        <span>{pending ? pendingLabel : submitLabel}</span>
       </button>
     </form>
   );
@@ -53,6 +52,7 @@ export function ActionButton({
   variant = "default",
   confirm,
   title,
+  pendingLabel = "Working…",
 }: {
   action: Action;
   label: string;
@@ -60,11 +60,11 @@ export function ActionButton({
   variant?: "default" | "danger";
   confirm?: string;
   title?: string;
+  pendingLabel?: string;
 }) {
-  const [state, formAction, pending] = useActionState(
-    async (_prev: ActionResult | null, formData: FormData) => action(formData),
-    null,
-  );
+  const runAction = async (_prev: ActionResult | null, formData: FormData) =>
+    await action(formData);
+  const [state, formAction, pending] = useActionState(runAction, null);
   const { confirm: askConfirm, dialog } = useConfirm();
   const formRef = useRef<HTMLFormElement>(null);
   return (
@@ -78,6 +78,7 @@ export function ActionButton({
           type="submit"
           disabled={pending}
           title={title}
+          aria-busy={pending}
           onClick={async (e) => {
             if (!confirm) return;
             e.preventDefault();
@@ -91,13 +92,11 @@ export function ActionButton({
           }}
           className={"btn btn-sm " + (variant === "danger" ? "btn-danger" : "")}
         >
-          {pending ? "…" : label}
+          {pending ? <progress className="loading-spinner" aria-hidden /> : null}
+          <span>{pending ? pendingLabel : label}</span>
         </button>
         {state ? (
-          <span
-            role={state.ok ? "status" : "alert"}
-            className={"ml-2 status-inline " + (state.ok ? "status-inline-success" : "status-inline-error")}
-          >
+          <span role={actionFeedbackRole(state)} className={"ml-2 " + actionFeedbackClass(state)}>
             {state.message}
           </span>
         ) : null}

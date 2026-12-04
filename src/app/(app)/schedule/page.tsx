@@ -23,6 +23,7 @@ import { ScheduleTable, type ScheduleRowData } from "./ScheduleTable";
 import { NewScheduleButton } from "./NewScheduleButton";
 import { TermTools } from "./TermTools";
 import { ClearSchedules } from "./ClearSchedules";
+import { PageHeader } from "@/components/ui/PageHeader";
 
 const PAGE_SIZE = 100;
 
@@ -197,34 +198,34 @@ export default async function SchedulePage({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="page-title">Schedule</h1>
-          <p className="page-subtitle">
-            {selectedTerm
-              ? `${selectedTerm.schoolYear} · ${selectedTerm.semester}`
-              : "All academic years and semesters"}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="text-sm text-muted">
-            {total} slot{total === 1 ? "" : "s"}
-          </span>
-          {canEdit ? (
-            <NewScheduleButton
-              faculty={facultyOptions}
-              rooms={roomOptions}
-              courses={courseOptions}
-              term={selectedTerm}
-            />
-          ) : null}
-          {canImport ? (
-            <Link className="btn btn-primary" href={importHref}>
-              Import Schedule
-            </Link>
-          ) : null}
-        </div>
-      </div>
+      <PageHeader
+        title="Schedule"
+        subtitle={
+          selectedTerm
+            ? `${selectedTerm.schoolYear} · ${selectedTerm.semester}`
+            : "All academic years and semesters"
+        }
+        actions={
+          <div className="flex items-center gap-3">
+            <span className="text-sm text-muted">
+              {total} slot{total === 1 ? "" : "s"}
+            </span>
+            {canEdit ? (
+              <NewScheduleButton
+                faculty={facultyOptions}
+                rooms={roomOptions}
+                courses={courseOptions}
+                term={selectedTerm}
+              />
+            ) : null}
+            {canImport ? (
+              <Link className="btn btn-primary" href={importHref}>
+                Import Schedule
+              </Link>
+            ) : null}
+          </div>
+        }
+      />
 
       <form className="card flex flex-wrap items-end gap-4" method="get">
         <div>

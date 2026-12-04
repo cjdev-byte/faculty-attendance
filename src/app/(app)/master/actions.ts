@@ -5,7 +5,6 @@ import { prisma } from "@/lib/prisma";
 import { assertPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { normaliseFacultyName, surnameOf } from "@/lib/schedule-parser";
-import { writeAudit } from "@/lib/audit";
 import {
   groupSuggestionsByCollege,
   planAutoDepartmentAssignments,
@@ -16,8 +15,11 @@ import {
   clearFacultyDepartment,
 } from "@/lib/department-membership";
 import { INITIAL_CET_ROSTER } from "@/lib/faculty-membership";
+import { CET_COLLEGE_CODE, UNASSIGNED_COLLEGE_VALUE } from "@/lib/college-catalog";
 
 export type ActionResult = { ok: boolean; message: string };
+
+class FacultyNameConflict extends Error {}
 
 export async function createFaculty(formData: FormData): Promise<ActionResult> {
   const user = await assertPermission(PERMISSIONS.FACULTY_MANAGE);
@@ -29,22 +31,28 @@ export async function createFaculty(formData: FormData): Promise<ActionResult> {
   });
   if (exists) return { ok: false, message: "That faculty name already exists." };
 
-  const cet = await prisma.college.findFirst({ where: { code: "CET" } });
-  const departmentId = cet?.id ?? null;
-
-  const row = await prisma.faculty.create({
-    data: { fullName, surname: surnameOf(fullName), departmentId },
+  // A newly registered teacher has no confirmed department until an
+  // administrator assigns one. Never make them CET faculty implicitly.
+  await prisma.$transaction(async (tx) => {
+    const created = await tx.faculty.create({
+      data: { fullName, surname: surnameOf(fullName), departmentId: null },
+    });
+    await tx.auditLog.create({
+      data: {
+        userId: user.id,
+        action: "faculty.create",
+        details: `Created faculty #${created.id} ${fullName} without a department assignment`,
+      },
+    });
   });
-  await writeAudit(
-    user.id,
-    "faculty.create",
-    `Created CET faculty #${row.id} ${fullName}`,
-  );
   revalidatePath("/master");
   revalidatePath("/attendance/encode");
   revalidatePath("/attendance/print");
   revalidatePath("/summary");
-  return { ok: true, message: `Added ${fullName} to CET.` };
+  return {
+    ok: true,
+    message: `Added ${fullName}. Assign a department on Master Data before including them in CET attendance.`,
+  };
 }
 
 // Assign (or clear) a faculty member's official department. Only this roster
@@ -224,22 +232,31 @@ export async function autoAssignFacultyDepartments(): Promise<ActionResult> {
     })),
   );
 
-  let assigned = 0;
   const groups = groupSuggestionsByCollege(plan.suggestions);
-  for (const [collegeId, facultyIds] of groups) {
-    const result = await prisma.faculty.updateMany({
-      where: { id: { in: facultyIds }, departmentId: null },
-      data: { departmentId: collegeId },
-    });
-    assigned += result.count;
-  }
+  const assigned = await prisma.$transaction(async (tx) => {
+    let total = 0;
+    for (const [collegeId, facultyIds] of groups) {
+      const result = await tx.faculty.updateMany({
+        where: { id: { in: facultyIds }, departmentId: null },
+        data: { departmentId: collegeId },
+      });
+      total += result.count;
+    }
+    if (total > 0) {
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          action: "faculty.department.auto",
+          details:
+            `Auto-assigned ${total} faculty from unambiguous schedules. ` +
+            `${plan.unresolved.length} left unassigned for review. Manual departments were not changed.`,
+        },
+      });
+    }
+    return total;
+  });
 
   if (assigned > 0) {
-    await writeAudit(
-      user.id,
-      "faculty.department.auto",
-      `Auto-assigned ${assigned} faculty from unambiguous schedules. ${plan.unresolved.length} left unassigned for review. Manual departments were not changed.`,
-    );
     revalidatePath("/master");
     revalidatePath("/attendance/encode");
     revalidatePath("/attendance/print");
@@ -270,9 +287,40 @@ export async function updateFacultyName(formData: FormData): Promise<ActionResul
   const user = await assertPermission(PERMISSIONS.FACULTY_MANAGE);
   const id = Number(formData.get("id"));
   const fullName = normaliseFacultyName(String(formData.get("fullName") || ""));
-  if (!id || !fullName) return { ok: false, message: "Faculty name is required." };
-  await prisma.faculty.update({ where: { id }, data: { fullName, surname: surnameOf(fullName) } });
-  await writeAudit(user.id, "faculty.update", `Renamed faculty #${id} to ${fullName}`);
+  if (!Number.isInteger(id) || id <= 0 || !fullName) {
+    return { ok: false, message: "Faculty name is required." };
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const duplicate = await tx.faculty.findFirst({
+        where: {
+          fullName: { equals: fullName, mode: "insensitive" },
+          id: { not: id },
+        },
+        select: { id: true },
+      });
+      if (duplicate) throw new FacultyNameConflict();
+
+      await tx.faculty.update({
+        where: { id },
+        data: { fullName, surname: surnameOf(fullName) },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          action: "faculty.update",
+          details: `Renamed faculty #${id} to ${fullName}`,
+        },
+      });
+    });
+  } catch (error) {
+    if (error instanceof FacultyNameConflict) {
+      return { ok: false, message: "That faculty name already exists." };
+    }
+    throw error;
+  }
+
   revalidatePath("/master");
   return { ok: true, message: "Faculty updated." };
 }
@@ -280,10 +328,21 @@ export async function updateFacultyName(formData: FormData): Promise<ActionResul
 export async function toggleFaculty(formData: FormData): Promise<ActionResult> {
   const user = await assertPermission(PERMISSIONS.FACULTY_MANAGE);
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, message: "Faculty not found." };
+
   const row = await prisma.faculty.findUnique({ where: { id } });
   if (!row) return { ok: false, message: "Faculty not found." };
-  await prisma.faculty.update({ where: { id }, data: { active: !row.active } });
-  await writeAudit(user.id, "faculty.toggle", `Faculty #${id} active=${!row.active}`);
+
+  await prisma.$transaction([
+    prisma.faculty.update({ where: { id }, data: { active: !row.active } }),
+    prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: "faculty.toggle",
+        details: `Faculty #${id} active=${!row.active}`,
+      },
+    }),
+  ]);
   revalidatePath("/master");
   return { ok: true, message: row.active ? "Faculty deactivated." : "Faculty activated." };
 }
@@ -361,13 +420,39 @@ export async function createCourse(formData: FormData): Promise<ActionResult> {
   const exists = await prisma.course.findUnique({ where: { code } });
   if (exists) return { ok: false, message: "That program already exists." };
 
-  const cet = await prisma.college.findFirst({ where: { code: "CET" } });
-  const collegeId = cet?.id ?? null;
+  const rawCollegeId = String(formData.get("collegeId") ?? "").trim();
+  let collegeId: number | null = null;
+  if (rawCollegeId === UNASSIGNED_COLLEGE_VALUE) {
+    collegeId = null;
+  } else if (rawCollegeId) {
+    collegeId = Number(rawCollegeId);
+    if (!Number.isInteger(collegeId) || collegeId <= 0) {
+      return { ok: false, message: "Invalid college." };
+    }
+    const college = await prisma.college.findUnique({ where: { id: collegeId } });
+    if (!college) return { ok: false, message: "College not found." };
+  } else {
+    const cet = await prisma.college.findFirst({ where: { code: CET_COLLEGE_CODE } });
+    collegeId = cet?.id ?? null;
+  }
 
-  await prisma.course.create({ data: { code, name, collegeId, official: true } });
-  await writeAudit(user.id, "course.create", `Created CET program ${code}`);
+  const college = collegeId
+    ? await prisma.college.findUnique({ where: { id: collegeId }, select: { code: true } })
+    : null;
+  const scopeLabel = college ? college.code : "Unassigned";
+
+  await prisma.$transaction(async (tx) => {
+    await tx.course.create({ data: { code, name, collegeId, official: true } });
+    await tx.auditLog.create({
+      data: {
+        userId: user.id,
+        action: "course.create",
+        details: `Created program ${code} (${scopeLabel})`,
+      },
+    });
+  });
   revalidatePath("/master");
-  return { ok: true, message: `Added CET program ${code}.` };
+  return { ok: true, message: `Added program ${code} (${scopeLabel}).` };
 }
 
 // Assign (or clear) the college of a program. This is how an unassigned course
@@ -376,7 +461,7 @@ export async function createCourse(formData: FormData): Promise<ActionResult> {
 export async function assignCourseCollege(formData: FormData): Promise<ActionResult> {
   const user = await assertPermission(PERMISSIONS.FACULTY_MANAGE);
   const id = Number(formData.get("id"));
-  if (!id) return { ok: false, message: "Program is required." };
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, message: "Program is required." };
 
   const raw = String(formData.get("collegeId") || "").trim();
   const collegeId = raw ? Number(raw) : null;
@@ -391,12 +476,16 @@ export async function assignCourseCollege(formData: FormData): Promise<ActionRes
   if (!course) return { ok: false, message: "Program not found." };
   if (collegeId !== null && !college) return { ok: false, message: "College not found." };
 
-  await prisma.course.update({ where: { id }, data: { collegeId } });
-  await writeAudit(
-    user.id,
-    "course.college",
-    `${course.code} college set to ${college ? college.code : "unassigned"}`,
-  );
+  await prisma.$transaction([
+    prisma.course.update({ where: { id }, data: { collegeId } }),
+    prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: "course.college",
+        details: `${course.code} college set to ${college ? college.code : "unassigned"}`,
+      },
+    }),
+  ]);
   revalidatePath("/master");
   revalidatePath("/schedule");
   return {
@@ -408,9 +497,18 @@ export async function assignCourseCollege(formData: FormData): Promise<ActionRes
 export async function updateCourse(formData: FormData): Promise<ActionResult> {
   const user = await assertPermission(PERMISSIONS.FACULTY_MANAGE);
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, message: "Program not found." };
   const name = String(formData.get("name") || "").trim() || null;
-  await prisma.course.update({ where: { id }, data: { name } });
-  await writeAudit(user.id, "course.update", `Updated program #${id}`);
+  await prisma.$transaction([
+    prisma.course.update({ where: { id }, data: { name } }),
+    prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: "course.update",
+        details: `Updated program #${id}`,
+      },
+    }),
+  ]);
   revalidatePath("/master");
   return { ok: true, message: "Program updated." };
 }
@@ -418,6 +516,7 @@ export async function updateCourse(formData: FormData): Promise<ActionResult> {
 export async function deleteCourse(formData: FormData): Promise<ActionResult> {
   const user = await assertPermission(PERMISSIONS.FACULTY_MANAGE);
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, message: "Program not found." };
   const course = await prisma.course.findUnique({ where: { id } });
   if (!course) return { ok: false, message: "Program not found." };
 
@@ -437,8 +536,16 @@ export async function deleteCourse(formData: FormData): Promise<ActionResult> {
     };
   }
 
-  await prisma.course.delete({ where: { id } });
-  await writeAudit(user.id, "course.delete", `Deleted program #${id} ${course.code}`);
+  await prisma.$transaction([
+    prisma.course.delete({ where: { id } }),
+    prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: "course.delete",
+        details: `Deleted program #${id} ${course.code}`,
+      },
+    }),
+  ]);
   revalidatePath("/master");
   return { ok: true, message: `Deleted program ${course.code}.` };
 }
@@ -450,8 +557,16 @@ export async function createRoom(formData: FormData): Promise<ActionResult> {
   if (!code) return { ok: false, message: "Room code is required." };
   const exists = await prisma.room.findUnique({ where: { code } });
   if (exists) return { ok: false, message: "That room already exists." };
-  await prisma.room.create({ data: { code, type } });
-  await writeAudit(user.id, "room.create", `Created room ${code}`);
+  await prisma.$transaction([
+    prisma.room.create({ data: { code, type } }),
+    prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: "room.create",
+        details: `Created room ${code}`,
+      },
+    }),
+  ]);
   revalidatePath("/master");
   return { ok: true, message: `Added room ${code}.` };
 }
@@ -459,11 +574,20 @@ export async function createRoom(formData: FormData): Promise<ActionResult> {
 export async function deleteRoom(formData: FormData): Promise<ActionResult> {
   const user = await assertPermission(PERMISSIONS.FACULTY_MANAGE);
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, message: "Room not found." };
   const used = await prisma.scheduleSlot.count({ where: { roomId: id } });
   if (used > 0)
     return { ok: false, message: `Room is used by ${used} schedule slot(s) and cannot be deleted.` };
-  await prisma.room.delete({ where: { id } });
-  await writeAudit(user.id, "room.delete", `Deleted room #${id}`);
+  await prisma.$transaction([
+    prisma.room.delete({ where: { id } }),
+    prisma.auditLog.create({
+      data: {
+        userId: user.id,
+        action: "room.delete",
+        details: `Deleted room #${id}`,
+      },
+    }),
+  ]);
   revalidatePath("/master");
   return { ok: true, message: "Room deleted." };
 }

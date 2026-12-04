@@ -3,12 +3,14 @@ import { ArrowLeft, UsersRound } from "lucide-react";
 import { hasPermission, requirePermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getSettings } from "@/lib/settings";
-import { buildSummary } from "@/lib/summary";
+import { buildSummary, incompleteScopesForFaculty } from "@/lib/summary";
 import { resolveSummaryRange } from "@/lib/summary-range";
 import { formatISODate, todayUtc } from "@/lib/dates";
-import { getActiveTerm, parseTerm, isValidTerm } from "@/lib/terms";
+import { getActiveTerm } from "@/lib/terms";
+import { resolveTermSelection, termSelectionQuery } from "@/lib/summary-term";
 import { getCollegeOptions, normalizeScopeSelection } from "@/lib/colleges";
-import { CET_COLLEGE_CODE } from "@/lib/college-catalog";
+import { CET_COLLEGE_CODE, displayProgramCode } from "@/lib/college-catalog";
+import { resolveProgramFaculty } from "@/lib/program-faculty";
 import logo1 from "@/app/logo/logo1.png";
 import logo2 from "@/app/logo/logo2.png";
 import { AutoPrint } from "../../attendance/AutoPrint";
@@ -47,8 +49,10 @@ export default async function SummaryPrintPage({
   const collegeOptions = await getCollegeOptions();
   // Print follows the same immutable CET roster scope as the summary screen.
   const department: string = CET_COLLEGE_CODE;
+  // Force the college to CET so a hand-edited or stale college parameter cannot
+  // change the program scope, selected filter value or report labels.
   const scope = normalizeScopeSelection(collegeOptions, {
-    college: params.college,
+    college: CET_COLLEGE_CODE,
     program: params.program,
   });
   const course = scope.program
@@ -56,28 +60,29 @@ export default async function SummaryPrintPage({
     : null;
   const scopedCourseIds = scope.program
     ? collegeOptions.all.filter((p) => p.code === scope.program).map((p) => p.id)
-    : department
-      ? department === "unassigned"
-        ? collegeOptions.unassigned.map((p) => p.id)
-        : collegeOptions.colleges.find((c) => c.code.toUpperCase() === department.toUpperCase())?.programs.map((p) => p.id) ?? []
-      : scope.college === "unassigned"
-        ? collegeOptions.unassigned.map((p) => p.id)
-        : scope.college
-          ? collegeOptions.colleges.find((c) => c.code === scope.college)?.programs.map((p) => p.id) ?? []
-          : null;
+    : collegeOptions.colleges
+        .find((c) => c.code.toUpperCase() === department.toUpperCase())
+        ?.programs.map((p) => p.id) ?? [];
   const collegeName =
-    scope.college === "unassigned"
-      ? "Unassigned programs"
-      : scope.college
-        ? collegeOptions.colleges.find((c) => c.code === scope.college)?.name ?? null
-        : null;
-  const facultyFilter = params.faculty ? Number(params.faculty) : null;
+    collegeOptions.colleges.find((c) => c.code.toUpperCase() === department.toUpperCase())?.name ??
+    null;
+  const facultyParam = params.faculty?.trim() ?? "";
+  const facultyFilter = facultyParam ? Number(facultyParam) : null;
+  const invalidFacultyParam =
+    facultyParam.length > 0 &&
+    (facultyFilter === null || !Number.isInteger(facultyFilter) || facultyFilter <= 0);
+  if (invalidFacultyParam) {
+    return (
+      <div className="alert alert-error">
+        The requested faculty member is invalid. No report was substituted; return to the summary
+        and choose a faculty member.
+      </div>
+    );
+  }
 
-  const activeTerm = await getActiveTerm();
-  const rawYear = params.schoolYear ?? params.year;
-  const rawSem = params.semester ?? params.sem;
-  const selectedTerm = rawYear && rawSem ? parseTerm(rawYear, rawSem) : activeTerm;
-  if (rawYear && rawSem && (!selectedTerm || !isValidTerm(selectedTerm))) {
+  const termSelection = resolveTermSelection(params, await getActiveTerm());
+  const selectedTerm = termSelection.selectedTerm;
+  if (termSelection.invalid) {
     return (
       <div className="alert alert-error">
         The requested school year and semester are not a valid academic period. Nothing was
@@ -86,24 +91,38 @@ export default async function SummaryPrintPage({
     );
   }
 
+  const classification = selectedTerm
+    ? await resolveProgramFaculty({ term: selectedTerm })
+    : null;
   const summary = await buildSummary(start, end, scopedCourseIds ?? undefined, selectedTerm, {
     departmentCode: department || null,
+    programFaculty: classification,
   });
   const settings = await getSettings();
   const selectedFaculty =
     facultyFilter != null ? summary.faculty.find((f) => f.facultyId === facultyFilter) ?? null : null;
-  const rows = facultyFilter ? summary.faculty.filter((f) => f.facultyId === facultyFilter) : summary.faculty;
+  if (facultyFilter != null && !selectedFaculty) {
+    return (
+      <div className="alert alert-warn">
+        The requested faculty member is not in this summary scope. Nothing was substituted; return
+        to the summary and choose another faculty member.
+      </div>
+    );
+  }
+  const rows = selectedFaculty ? [selectedFaculty] : summary.faculty;
+  const shownIncomplete = selectedFaculty
+    ? incompleteScopesForFaculty(selectedFaculty)
+    : summary.incomplete;
 
   const generated = formatISODate(todayUtc());
   const schoolLogo = settings.school_logo || logo1.src;
   const collegeLogo = settings.college_logo || logo2.src;
   const departmentName =
-    department === "unassigned"
-      ? "Faculty without a department"
-      : collegeOptions.colleges.find((c) => c.code.toUpperCase() === department.toUpperCase())?.name ??
-        department;
+    collegeOptions.colleges.find(
+      (c) => c.code.toUpperCase() === department.toUpperCase(),
+    )?.name ?? department;
   const programLabel = course
-    ? `${course.code}${course.name ? ` — ${course.name}` : ""}`
+    ? `${displayProgramCode(course.code)}${course.name ? ` — ${course.name}` : ""}`
     : collegeName
       ? `All programs in ${collegeName}`
       : "All programs in scope";
@@ -120,9 +139,7 @@ export default async function SummaryPrintPage({
     ...(course ? { program: course.code } : {}),
     ...(scope.college ? { college: scope.college } : {}),
     ...(department ? { department } : {}),
-    ...(selectedTerm
-      ? { schoolYear: selectedTerm.schoolYear, semester: selectedTerm.semester }
-      : {}),
+    ...termSelectionQuery(termSelection),
   });
   const allPrintHref = `/summary/print?${qs.toString()}`;
   const individualPrintHref = selectedFaculty
@@ -173,6 +190,19 @@ export default async function SummaryPrintPage({
       </div>
 
       <AutoPrint enabled={params.autoprint === "1"} />
+
+      {classification?.notice ? (
+        <div className="no-print alert alert-warn" role="status">
+          {classification.notice}
+        </div>
+      ) : null}
+
+      {summary.minorSlotsExcluded > 0 ? (
+        <div className="no-print rounded-md border border-line bg-white px-3 py-2 text-xs" role="status">
+          {summary.minorSlotsExcluded} minor slot
+          {summary.minorSlotsExcluded === 1 ? "" : "s"} excluded from this summary.
+        </div>
+      ) : null}
 
       <div
         role="region"
@@ -228,9 +258,9 @@ export default async function SummaryPrintPage({
           </dl>
         </header>
 
-        {summary.incomplete.length > 0 ? (
+        {shownIncomplete.length > 0 ? (
           <p className="mt-2 border border-amber-400 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
-            Incomplete attendance: {summary.incomplete.length} date/program scope(s) not encoded and
+            Incomplete attendance: {shownIncomplete.length} date/program scope(s) not encoded and
             excluded from absent hours. Missing entries are never counted as absences.
           </p>
         ) : null}
@@ -254,7 +284,7 @@ export default async function SummaryPrintPage({
               </div>
               <div className="min-w-32 flex-1 border border-black px-2 py-2">
                 <p className="text-[10px]">Scheduled hours</p>
-                <p className="text-lg font-bold">{selectedFaculty.encodedScheduledHours}</p>
+                <p className="text-lg font-bold">{selectedFaculty.scheduledHours}</p>
               </div>
               <div className="min-w-32 flex-1 border border-black px-2 py-2">
                 <p className="text-[10px]">Not yet encoded</p>
@@ -286,7 +316,7 @@ export default async function SummaryPrintPage({
                 {selectedFaculty.daily.map((row) => (
                   <tr key={`${row.date}-${row.course}`} className="break-inside-avoid">
                     <td className="whitespace-nowrap">{row.date}</td>
-                    <td>{row.course}</td>
+                    <td>{displayProgramCode(row.course)}</td>
                     <td className="text-right">{row.scheduledHours}</td>
                     <td className="text-right">{row.presentHours}</td>
                     <td className="text-right">{row.absentHours}</td>
@@ -342,7 +372,7 @@ export default async function SummaryPrintPage({
                   <tr key={f.facultyId} className="break-inside-avoid">
                     <td>{f.name}</td>
                     <td className="text-[10px]">{f.department ?? "No department"}</td>
-                    <td className="text-right">{f.encodedScheduledHours}</td>
+                    <td className="text-right">{f.scheduledHours}</td>
                     <td className="text-right">{f.presentHours}</td>
                     <td className="text-right">{f.absentHours}</td>
                     <td className="text-right">{f.unencodedHours}</td>

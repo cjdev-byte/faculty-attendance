@@ -1,168 +1,141 @@
 import { describe, it, expect, vi } from "vitest";
 import {
-  getQualifiedFacultyIdsForCourse,
-} from "@/lib/subject-classification";
-import {
   buildProgramSheet,
   flattenPrintPages,
   reconcileProgramSheet,
   type SheetSlot,
 } from "@/lib/attendance-sheet";
+import {
+  filterProgramSlots,
+  type ProgramFacultyResolution,
+} from "@/lib/program-faculty";
+import {
+  applySubjectOverrides,
+  classifySolidFaculty,
+} from "@/lib/solid-faculty";
+import { normalizeFacultyName } from "@/lib/faculty-department";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-describe("Course-Based Faculty Attendance Printing (Rule A + Rule B)", () => {
-  const slots: SheetSlot[] = [
-    // Faculty 1: Teaches CC101 (Major) + GE401 (GE) in BSIT
-    {
-      id: 1,
-      cn: "1001",
-      subject: "CC101",
-      start: "08:00",
-      end: "09:00",
-      roomCode: "CL1",
-      facultyId: 1,
-      facultyName: "Cruz, Juan",
-      surname: "Cruz",
-    },
-    {
-      id: 2,
-      cn: "1002",
-      subject: "GE401",
-      start: "09:00",
-      end: "10:00",
-      roomCode: "RM101",
-      facultyId: 1,
-      facultyName: "Cruz, Juan",
-      surname: "Cruz",
-    },
+// Strict print policy: a program sheet contains only slots whose course code is
+// that program, whose instructor is SOLID there, and whose subject is MAJOR.
+const rows = [
+  { courseCode: "BSIT", subject: "CC101", cn: "1001", instructor: "Cruz, Juan" },
+  { courseCode: "BSIT", subject: "GE401", cn: "1002", instructor: "Cruz, Juan" },
+  { courseCode: "BSIT", subject: "GE401", cn: "1003", instructor: "Santos, Maria" },
+  { courseCode: "BSIT", subject: "NSTP1", cn: "1004", instructor: "Reyes, Pedro" },
+  { courseCode: "BSIT", subject: "ITE211", cn: "1005", instructor: "Garcia, Ana" },
+  { courseCode: "BSIT", subject: "GE101", cn: "1006", instructor: "Garcia, Ana" },
+  // Non-CET offerings make GE401, GE101 and NSTP1 SHARED rather than MAJOR.
+  { courseCode: "BAEL", subject: "GE401", cn: "2001", instructor: "Other, Teacher" },
+  { courseCode: "BAEL", subject: "GE101", cn: "2002", instructor: "Other, Teacher" },
+  { courseCode: "BAEL", subject: "NSTP1", cn: "2003", instructor: "Other, Teacher" },
+];
 
-    // Faculty 2: Teaches ONLY GE401 in BSIT
-    {
-      id: 3,
-      cn: "1003",
-      subject: "GE401",
-      start: "10:00",
-      end: "11:00",
-      roomCode: "RM102",
-      facultyId: 2,
-      facultyName: "Santos, Maria",
-      surname: "Santos",
-    },
+const facultyIds = new Map([
+  [normalizeFacultyName("Cruz, Juan"), 1],
+  [normalizeFacultyName("Santos, Maria"), 2],
+  [normalizeFacultyName("Reyes, Pedro"), 3],
+  [normalizeFacultyName("Garcia, Ana"), 4],
+]);
 
-    // Faculty 3: Teaches ONLY NSTP1 in BSIT
-    {
-      id: 4,
-      cn: "1004",
-      subject: "NSTP1",
-      start: "13:00",
-      end: "14:00",
-      roomCode: "GYM",
-      facultyId: 3,
-      facultyName: "Reyes, Pedro",
-      surname: "Reyes",
-    },
+function bsitResolution(): ProgramFacultyResolution {
+  const result = classifySolidFaculty(rows);
+  const solid = new Set<number>();
+  for (const entry of result.entries) {
+    if (entry.program !== "BSIT" || entry.status !== "SOLID") continue;
+    const id = facultyIds.get(entry.nameKey);
+    if (id != null) solid.add(id);
+  }
+  return {
+    available: true,
+    snapshotId: 1,
+    reliable: true,
+    notice: null,
+    matched: [],
+    review: [],
+    minorOnlyExcludedCount: 0,
+    solidFacultyIdsByProgram: new Map([["BSIT", solid]]),
+    subjectClasses: applySubjectOverrides(result.subjects, {}),
+    unconfirmedMajor: [],
+  };
+}
 
-    // Faculty 4: Teaches ITE211 (Major) + GE101 (Purposive Communication) in BSIT
-    {
-      id: 5,
-      cn: "1005",
-      subject: "ITE211",
-      start: "14:00",
-      end: "15:00",
-      roomCode: "CL2",
-      facultyId: 4,
-      facultyName: "Garcia, Ana",
-      surname: "Garcia",
-    },
-    {
-      id: 6,
-      cn: "1006",
-      subject: "GE101",
-      start: "15:00",
-      end: "16:00",
-      roomCode: "RM103",
-      facultyId: 4,
-      facultyName: "Garcia, Ana",
-      surname: "Garcia",
-    },
-  ];
+const cet = { department: { code: "CET" } };
+const baseSlots = [
+  { id: 1, subject: "CC101", course: { code: "BSIT" }, facultyId: 1, facultyName: "Cruz, Juan", faculty: cet },
+  { id: 2, subject: "GE401", course: { code: "BSIT" }, facultyId: 1, facultyName: "Cruz, Juan", faculty: cet },
+  { id: 3, subject: "GE401", course: { code: "BSIT" }, facultyId: 2, facultyName: "Santos, Maria", faculty: cet },
+  { id: 4, subject: "NSTP1", course: { code: "BSIT" }, facultyId: 3, facultyName: "Reyes, Pedro", faculty: cet },
+  { id: 5, subject: "ITE211", course: { code: "BSIT" }, facultyId: 4, facultyName: "Garcia, Ana", faculty: cet },
+  { id: 6, subject: "GE101", course: { code: "BSIT" }, facultyId: 4, facultyName: "Garcia, Ana", faculty: cet },
+];
 
-  it("identifies major qualified instructors for BSIT", () => {
-    const qualified = getQualifiedFacultyIdsForCourse(slots, "BSIT");
+function sheetSlots(ids: number[]): SheetSlot[] {
+  return ids.map((id) => {
+    const slot = baseSlots.find((s) => s.id === id)!;
+    return {
+      id: slot.id,
+      cn: `100${slot.id}`,
+      subject: slot.subject,
+      start: `${7 + slot.id}:00`,
+      end: `${8 + slot.id}:00`,
+      roomCode: slot.subject === "CC101" ? "CL1" : `RM${slot.id}`,
+      facultyId: slot.facultyId,
+      facultyName: slot.facultyName,
+      surname: slot.facultyName.split(",")[0],
+    };
+  });
+}
 
-    // Faculty 1 (CC101 + GE401) qualifies
-    expect(qualified.has(1)).toBe(true);
+describe("Strict course-based faculty attendance printing", () => {
+  it("keeps only SOLID faculty and MAJOR subjects on the BSIT sheet", () => {
+    const resolution = bsitResolution();
+    const active = filterProgramSlots(baseSlots, "BSIT", resolution);
 
-    // Faculty 2 (only GE401) does not automatically qualify
-    expect(qualified.has(2)).toBe(false);
+    expect(active.map((slot) => slot.id)).toEqual([1, 5]);
 
-    // Faculty 3 (only NSTP1) does not automatically qualify
-    expect(qualified.has(3)).toBe(false);
+    const sheet = buildProgramSheet(sheetSlots(active.map((slot) => slot.id)));
+    expect(sheet.columns.map((c) => c.facultyId).sort()).toEqual([1, 4]);
 
-    // Faculty 4 (ITE211 + Purposive Comm) qualifies
-    expect(qualified.has(4)).toBe(true);
+    // Cruz keeps CC101 but loses the shared GE401 slot. Garcia loses GE101.
+    const cruz = sheet.columns.find((c) => c.facultyId === 1)!;
+    expect(cruz.cells.some((c) => typeof c === "object" && c.room === "CL1")).toBe(true);
+    expect(cruz.cells.some((c) => typeof c === "object" && c.room === "RM2")).toBe(false);
+    const garcia = sheet.columns.find((c) => c.facultyId === 4)!;
+    expect(garcia.cells.some((c) => typeof c === "object" && c.room === "RM6")).toBe(false);
   });
 
-  it("builds the printable sheet with only qualified instructors by default", () => {
-    const qualified = getQualifiedFacultyIdsForCourse(slots, "BSIT");
-    const activeSlots = slots.filter((s) => s.facultyId != null && qualified.has(s.facultyId));
+  it("excludes minor-only teachers from the program sheet", () => {
+    const resolution = bsitResolution();
+    const active = filterProgramSlots(baseSlots, "BSIT", resolution);
+    const sheet = buildProgramSheet(sheetSlots(active.map((slot) => slot.id)));
 
-    const sheet = buildProgramSheet(activeSlots);
-
-    // Only Faculty 1 and Faculty 4 should appear as columns
-    expect(sheet.columns).toHaveLength(2);
-    const facultyIdsOnSheet = sheet.columns.map((c) => c.facultyId);
-    expect(facultyIdsOnSheet).toContain(1);
-    expect(facultyIdsOnSheet).toContain(4);
-    expect(facultyIdsOnSheet).not.toContain(2);
-    expect(facultyIdsOnSheet).not.toContain(3);
-
-    // Both CC101 and GE401 appear for Faculty 1 in their column
-    const f1Column = sheet.columns.find((c) => c.facultyId === 1)!;
-    expect(f1Column.cells.some((c) => typeof c === "object" && c.room === "CL1")).toBe(true);
-    expect(f1Column.cells.some((c) => typeof c === "object" && c.room === "RM101")).toBe(true);
-
-    // Sheet reconciles without errors
-    const reconciliation = reconcileProgramSheet(activeSlots, sheet);
-    expect(reconciliation.ok).toBe(true);
+    expect(sheet.columns.some((c) => c.facultyId === 2)).toBe(false);
+    expect(sheet.columns.some((c) => c.facultyId === 3)).toBe(false);
   });
 
-  it("includes manually added GE faculty on the BSIT printing sheet", () => {
-    const qualified = getQualifiedFacultyIdsForCourse(slots, "BSIT", {
-      manuallyAddedFacultyIds: new Set([2]), // Faculty 2 manually added
-    });
+  it("never renders a SHARED or REVIEW subject on a program sheet", () => {
+    const resolution = bsitResolution();
+    const active = filterProgramSlots(baseSlots, "BSIT", resolution);
 
-    const activeSlots = slots.filter((s) => s.facultyId != null && qualified.has(s.facultyId));
-    const sheet = buildProgramSheet(activeSlots);
-
-    expect(sheet.columns).toHaveLength(3);
-    const facultyIdsOnSheet = sheet.columns.map((c) => c.facultyId);
-    expect(facultyIdsOnSheet).toContain(1);
-    expect(facultyIdsOnSheet).toContain(2); // Included via manual addition!
-    expect(facultyIdsOnSheet).toContain(4);
-    expect(facultyIdsOnSheet).not.toContain(3);
+    for (const slot of active) {
+      expect(resolution.subjectClasses.get(slot.subject)).toBe("MAJOR");
+    }
+    expect(active.some((slot) => slot.subject === "GE401")).toBe(false);
+    expect(active.some((slot) => slot.subject === "GE101")).toBe(false);
+    expect(active.some((slot) => slot.subject === "NSTP1")).toBe(false);
   });
 
-  it("excludes manually removed major faculty from the BSIT printing sheet", () => {
-    const qualified = getQualifiedFacultyIdsForCourse(slots, "BSIT", {
-      excludedFacultyIds: new Set([1]), // Faculty 1 manually removed
-    });
-
-    const activeSlots = slots.filter((s) => s.facultyId != null && qualified.has(s.facultyId));
-    const sheet = buildProgramSheet(activeSlots);
-
-    expect(sheet.columns).toHaveLength(1);
-    const facultyIdsOnSheet = sheet.columns.map((c) => c.facultyId);
-    expect(facultyIdsOnSheet).not.toContain(1); // Excluded!
-    expect(facultyIdsOnSheet).toContain(4);
+  it("reconciles the rendered sheet against the filtered schedule", () => {
+    const resolution = bsitResolution();
+    const active = filterProgramSlots(baseSlots, "BSIT", resolution);
+    const slots = sheetSlots(active.map((slot) => slot.id));
+    const sheet = buildProgramSheet(slots);
+    expect(reconcileProgramSheet(slots, sheet).ok).toBe(true);
   });
 
   it("supports adding a custom faculty member who has no schedule", () => {
-    const qualified = getQualifiedFacultyIdsForCourse(slots, "BSIT", {
-      manuallyAddedFacultyIds: new Set([99]), // Guest faculty with no schedule
-    });
-
     const customPlaceholder: SheetSlot = {
       id: -99,
       cn: "CUSTOM",
@@ -175,25 +148,17 @@ describe("Course-Based Faculty Attendance Printing (Rule A + Rule B)", () => {
       surname: "Guest",
       isCustom: true,
     };
-
-    const activeSlots = [
-      ...slots.filter((s) => s.facultyId != null && qualified.has(s.facultyId)),
-      customPlaceholder,
-    ];
-
-    const sheet = buildProgramSheet(activeSlots);
+    const sheet = buildProgramSheet([...sheetSlots([1, 5]), customPlaceholder]);
     expect(sheet.columns).toHaveLength(3);
-    const guestCol = sheet.columns.find((c) => c.facultyId === 99);
-    expect(guestCol).toBeDefined();
-    // All cells for guest faculty should be empty
-    expect(guestCol!.cells.every((c) => c === "empty")).toBe(true);
+    const guest = sheet.columns.find((c) => c.facultyId === 99);
+    expect(guest).toBeDefined();
+    expect(guest!.cells.every((c) => c === "empty")).toBe(true);
   });
 
   it("paginates multiple courses cleanly into 12-column pages", () => {
-    const bsitGroup = slots.filter((s) => [1, 4].includes(s.facultyId!));
-    const pages = flattenPrintPages([
-      { slots: bsitGroup },
-    ]);
+    const resolution = bsitResolution();
+    const active = filterProgramSlots(baseSlots, "BSIT", resolution);
+    const pages = flattenPrintPages([{ slots: sheetSlots(active.map((slot) => slot.id)) }]);
     expect(pages).toHaveLength(1);
     expect(pages[0].pageNumber).toBe(1);
     expect(pages[0].pageIndex).toBe(0);

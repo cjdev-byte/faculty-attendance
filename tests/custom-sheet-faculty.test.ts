@@ -3,6 +3,7 @@ import {
   buildSheetKey,
   searchFacultyForSheet,
   addCustomFacultyToSheet,
+  customFacultyCourseForScheduledSlot,
   removeFacultyFromSheet,
   restoreExcludedFacultyOnSheet,
   getExcludedFacultyIdsForSheet,
@@ -50,6 +51,11 @@ vi.mock("@/lib/prisma", () => {
     ],
   ]);
 
+  const courseStore = new Map<number, any>([
+    [1, { id: 1, code: "BSIT" }],
+    [2, { id: 2, code: "BSCS" }],
+  ]);
+
   const slotsStore = [
     {
       id: 501,
@@ -57,7 +63,7 @@ vi.mock("@/lib/prisma", () => {
       subject: "IT101",
       startTime: "08:00",
       endTime: "10:00",
-      facultyId: 102,
+      facultyId: 101,
       weekday: 1,
       schoolYear: "2026-2027",
       semester: "1st Semester",
@@ -70,7 +76,7 @@ vi.mock("@/lib/prisma", () => {
       subject: "CS102",
       startTime: "08:00",
       endTime: "10:00",
-      facultyId: 102,
+      facultyId: 101,
       weekday: 1,
       schoolYear: "2026-2027",
       semester: "1st Semester",
@@ -89,6 +95,12 @@ vi.mock("@/lib/prisma", () => {
         if (where?.id?.in) {
           list = list.filter((f) => where.id.in.includes(f.id));
         }
+        if (where?.department?.code) {
+          list = list.filter((f) => f.department?.code === where.department.code);
+        }
+        if (where?.departmentId === null) {
+          list = list.filter((f) => f.departmentId === null);
+        }
         if (where?.OR) {
           const q = where.OR[0]?.fullName?.contains?.toLowerCase() ?? "";
           list = list.filter(
@@ -97,6 +109,11 @@ vi.mock("@/lib/prisma", () => {
           );
         }
         return list;
+      }),
+    },
+    course: {
+      findUnique: vi.fn(async ({ where }: { where: { id: number } }) => {
+        return courseStore.get(where.id) ?? null;
       }),
     },
     scheduleSlot: {
@@ -116,13 +133,26 @@ vi.mock("@/lib/prisma", () => {
     customFaculty: {
       upsert: vi.fn(async ({ where, create, update }: any) => {
         const existing = customFacultyStore.get(where.facultyId);
+        const faculty = facultyStore.get(where.facultyId);
         const record = existing
-          ? { ...existing, ...update, updatedAt: new Date() }
-          : { id: where.facultyId + 1000, ...create, createdAt: new Date(), updatedAt: new Date() };
+          ? { ...existing, ...update, faculty, updatedAt: new Date() }
+          : {
+              id: where.facultyId + 1000,
+              ...create,
+              faculty,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            };
         customFacultyStore.set(where.facultyId, record);
         return record;
       }),
-      findMany: vi.fn(async () => Array.from(customFacultyStore.values())),
+      findMany: vi.fn(async ({ where }: any) => {
+        let rows = Array.from(customFacultyStore.values());
+        if (where?.faculty?.department?.code) {
+          rows = rows.filter((r) => r.faculty?.department?.code === where.faculty.department.code);
+        }
+        return rows;
+      }),
     },
     sheetCustomFaculty: {
       findUnique: vi.fn(async ({ where }: any) => {
@@ -168,6 +198,11 @@ vi.mock("@/lib/prisma", () => {
     $transaction: vi.fn(async (cb: any) => cb(mockPrisma)),
   };
 
+  (mockPrisma as any).__stores = {
+    facultyStore,
+    customFacultyStore,
+    sheetCustomFacultyStore,
+  };
   return { prisma: mockPrisma };
 });
 
@@ -211,7 +246,7 @@ describe("Custom Faculty Addition, Room Tracking, and Sheet Integration", () => 
   });
 
   describe("2. Faculty search behavior", () => {
-    it("performs case-insensitive partial name search", async () => {
+    it("performs case-insensitive partial name search for CET faculty", async () => {
       const results = await searchFacultyForSheet("dela", TARGET_DATE, TERM);
       expect(results.length).toBeGreaterThan(0);
       expect(results[0].fullName).toContain("Dela Cruz, Juan");
@@ -224,42 +259,104 @@ describe("Custom Faculty Addition, Room Tracking, and Sheet Integration", () => 
     });
 
     it("retrieves room information for scheduled faculty", async () => {
-      const results = await searchFacultyForSheet("santos", TARGET_DATE, TERM);
+      const results = await searchFacultyForSheet("dela", TARGET_DATE, TERM);
       expect(results.length).toBe(1);
-      // Faculty 102 has slots in AVR and FGM512
+      // Faculty 101 has slots in AVR and FGM512
       expect(results[0].roomSummary).toContain("AVR");
       expect(results[0].roomSummary).toContain("FGM512");
     });
 
-    it("displays null room summary when faculty has no room assignment", async () => {
+    it("never returns a non-CET faculty member for a CET sheet", async () => {
+      const results = await searchFacultyForSheet("santos", TARGET_DATE, TERM);
+      expect(results.map((f) => f.id)).not.toContain(102);
+    });
+
+    it("never returns an unassigned faculty member for a CET sheet", async () => {
       const results = await searchFacultyForSheet("aquino", TARGET_DATE, TERM);
-      expect(results[0].roomSummary).toBeNull();
+      expect(results.map((f) => f.id)).not.toContain(103);
+    });
+
+    it("filters historical non-CET entries out of the reusable custom pool", async () => {
+      const stores = (prisma as any).__stores;
+      stores.customFacultyStore.set(102, {
+        id: 1102,
+        facultyId: 102,
+        faculty: stores.facultyStore.get(102),
+        notes: "legacy non-CET entry",
+      });
+      stores.customFacultyStore.set(103, {
+        id: 1103,
+        facultyId: 103,
+        faculty: stores.facultyStore.get(103),
+        notes: "legacy unassigned entry",
+      });
+
+      const results = await searchFacultyForSheet("", TARGET_DATE, TERM);
+      expect(results.map((f) => f.id)).not.toContain(102);
+      expect(results.map((f) => f.id)).not.toContain(103);
     });
   });
 
   describe("3. Add Custom Faculty to Sheet & Duplicate Prevention", () => {
     const sheetKey = "sheet:2026-11-16:dept-CET:2026-2027:1st Semester";
 
-    it("adds a faculty member and saves to database", async () => {
+    it("adds a CET faculty member and saves to database", async () => {
       const result = await addCustomFacultyToSheet({
         sheetKey,
         date: TARGET_DATE,
-        facultyId: 102, // Maria Santos (CBE) added to CET sheet
+        facultyId: 101, // Juan Dela Cruz (CET) added to CET sheet
         userId: 1,
       });
 
       expect(result.ok).toBe(true);
       if (result.ok) {
-        expect(result.sheetEntry.facultyId).toBe(102);
+        expect(result.sheetEntry.facultyId).toBe(101);
         expect(result.sheetEntry.action).toBe("CUSTOM_ADD");
       }
+    });
+
+    it("rejects an unknown program instead of failing with a database error", async () => {
+      const result = await addCustomFacultyToSheet({
+        sheetKey,
+        date: TARGET_DATE,
+        facultyId: 101,
+        courseId: 999,
+        userId: 1,
+      });
+
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain("Program does not exist");
+    });
+
+    it("refuses to add non-CET or unassigned faculty to a CET sheet", async () => {
+      const nonCet = await addCustomFacultyToSheet({
+        sheetKey,
+        date: TARGET_DATE,
+        facultyId: 102,
+        userId: 1,
+      });
+      const unassigned = await addCustomFacultyToSheet({
+        sheetKey,
+        date: TARGET_DATE,
+        facultyId: 103,
+        userId: 1,
+      });
+
+      expect(nonCet).toMatchObject({ ok: false });
+      expect(unassigned).toMatchObject({ ok: false });
+      if (!nonCet.ok) expect(nonCet.error).toContain("officially assigned to CET");
+      if (!unassigned.ok) expect(unassigned.error).toContain("officially assigned to CET");
+
+      const customFacultyList = await getCustomFacultyForSheet(sheetKey);
+      expect(customFacultyList.map((c) => c.facultyId)).not.toContain(102);
+      expect(customFacultyList.map((c) => c.facultyId)).not.toContain(103);
     });
 
     it("prevents duplicate addition of the same faculty to the same sheet", async () => {
       const duplicateResult = await addCustomFacultyToSheet({
         sheetKey,
         date: TARGET_DATE,
-        facultyId: 102,
+        facultyId: 101,
         userId: 1,
       });
 
@@ -271,13 +368,32 @@ describe("Custom Faculty Addition, Room Tracking, and Sheet Integration", () => 
 
     it("verifies addition survives page refresh", async () => {
       const customFacultyList = await getCustomFacultyForSheet(sheetKey);
-      expect(customFacultyList.some((c) => c.facultyId === 102)).toBe(true);
+      expect(customFacultyList.some((c) => c.facultyId === 101)).toBe(true);
     });
 
     it("requires separate manual addition for another sheet/date", async () => {
       const tomorrowKey = "sheet:2026-11-17:dept-CET:2026-2027:1st Semester";
       const tomorrowList = await getCustomFacultyForSheet(tomorrowKey);
-      expect(tomorrowList.some((c) => c.facultyId === 102)).toBe(false);
+      expect(tomorrowList.some((c) => c.facultyId === 101)).toBe(false);
+    });
+
+    it("ignores a historical non-CET sheet entry while preserving the database row", async () => {
+      const stores = (prisma as any).__stores;
+      const historicalKey = "sheet:2026-11-16:dept-CET:historical";
+      stores.sheetCustomFacultyStore.set(`${historicalKey}:102`, {
+        id: 9001,
+        sheetKey: historicalKey,
+        date: TARGET_DATE,
+        facultyId: 102,
+        faculty: stores.facultyStore.get(102),
+        action: "CUSTOM_ADD",
+      });
+
+      const visible = await getCustomFacultyForSheet(historicalKey);
+      expect(visible.map((entry) => entry.facultyId)).not.toContain(102);
+      const preserved = await prisma.faculty.findUnique({ where: { id: 102 } });
+      expect(preserved?.fullName).toBe("Santos, Maria P.");
+      expect(stores.sheetCustomFacultyStore.has(`${historicalKey}:102`)).toBe(true);
     });
   });
 
@@ -374,7 +490,7 @@ describe("Custom Faculty Addition, Room Tracking, and Sheet Integration", () => 
       const removeResult = await removeFacultyFromSheet({
         sheetKey,
         date: TARGET_DATE,
-        facultyId: 102,
+        facultyId: 101,
         isCustom: true,
       });
 
@@ -382,16 +498,38 @@ describe("Custom Faculty Addition, Room Tracking, and Sheet Integration", () => 
 
       // Verify removed from sheet
       const customList = await getCustomFacultyForSheet(sheetKey);
-      expect(customList.some((c) => c.facultyId === 102)).toBe(false);
+      expect(customList.some((c) => c.facultyId === 101)).toBe(false);
 
       // Verify master faculty is NOT deleted
-      const masterFaculty = await prisma.faculty.findUnique({ where: { id: 102 } });
+      const masterFaculty = await prisma.faculty.findUnique({ where: { id: 101 } });
       expect(masterFaculty).toBeDefined();
-      expect(masterFaculty?.fullName).toBe("Santos, Maria P.");
+      expect(masterFaculty?.fullName).toBe("Dela Cruz, Juan M.");
 
       // Verify schedule slots are NOT deleted
-      const scheduleSlots = await prisma.scheduleSlot.findMany({ where: { facultyId: 102 } });
+      const scheduleSlots = await prisma.scheduleSlot.findMany({ where: { facultyId: 101 } });
       expect(scheduleSlots.length).toBe(2);
+    });
+
+    it("refuses to remove or restore a non-CET or unassigned faculty member", async () => {
+      const removeNonCet = await removeFacultyFromSheet({
+        sheetKey,
+        date: TARGET_DATE,
+        facultyId: 102,
+        isCustom: true,
+      });
+      const removeUnassigned = await removeFacultyFromSheet({
+        sheetKey,
+        date: TARGET_DATE,
+        facultyId: 103,
+        isCustom: false,
+      });
+      const restoreNonCet = await restoreExcludedFacultyOnSheet(sheetKey, 102);
+      const restoreUnassigned = await restoreExcludedFacultyOnSheet(sheetKey, 103);
+
+      expect(removeNonCet).toMatchObject({ ok: false });
+      expect(removeUnassigned).toMatchObject({ ok: false });
+      expect(restoreNonCet).toMatchObject({ ok: false });
+      expect(restoreUnassigned).toMatchObject({ ok: false });
     });
 
     it("excludes automatically generated faculty from sheet and survives refresh", async () => {
@@ -414,5 +552,23 @@ describe("Custom Faculty Addition, Room Tracking, and Sheet Integration", () => 
       const afterRestore = await getExcludedFacultyIdsForSheet(sheetKey);
       expect(afterRestore.has(101)).toBe(false);
     });
+  });
+});
+
+describe("custom faculty print grouping", () => {
+  it("keeps the real slot program when a custom course conflicts with it", () => {
+    const customEntry = {
+      courseId: 2,
+      course: { id: 2, code: "BSCS", name: "Computer Science" },
+    };
+    const slot = {
+      courseId: 1,
+      course: { id: 1, code: "BSIT", name: "Information Technology" },
+    };
+
+    const resolved = customFacultyCourseForScheduledSlot(customEntry, slot);
+
+    expect(resolved.courseId).toBe(1);
+    expect(resolved.course.code).toBe("BSIT");
   });
 });

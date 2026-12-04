@@ -17,11 +17,14 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { getCourses } from "@/lib/data";
 import { prisma } from "@/lib/prisma";
 import { getCollegeOptions, normalizeScopeSelection } from "@/lib/colleges";
-import { CET_COLLEGE_CODE } from "@/lib/college-catalog";
-import { buildSummary } from "@/lib/summary";
+import { CET_COLLEGE_CODE, displayProgramCode } from "@/lib/college-catalog";
+import { cetFacultyWhere } from "@/lib/cet-faculty";
+import { countExcludedFacultyForProgram, resolveProgramFaculty } from "@/lib/program-faculty";
+import { buildSummary, incompleteScopesForFaculty } from "@/lib/summary";
 import { resolveSummaryRange } from "@/lib/summary-range";
 import { formatISODate, todayUtc } from "@/lib/dates";
-import { getActiveTerm, listTerms, parseTerm, isValidTerm } from "@/lib/terms";
+import { getActiveTerm, listTerms } from "@/lib/terms";
+import { resolveTermSelection, termSelectionQuery } from "@/lib/summary-term";
 import { getAcademicPeriod, periodRangeWarning } from "@/lib/academic-period";
 import { buildAttendanceTrend, encodedAttendanceRate } from "@/lib/attendance-overview";
 import { AttendanceStatCard } from "@/components/attendance/AttendanceStatCard";
@@ -36,6 +39,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { SummaryExportButton } from "./SummaryExportButton";
+import { PageHeader } from "@/components/ui/PageHeader";
 
 export default async function SummaryPage({
   searchParams,
@@ -61,14 +65,10 @@ export default async function SummaryPage({
   const [activeTerm, terms] = await Promise.all([getActiveTerm(), listTerms()]);
   const years = Array.from(new Set(terms.map((t) => t.schoolYear)));
   // The form submits year/sem, while summary links use schoolYear/semester.
-  // Accept both so a term selection survives faculty, print and export links.
-  const selectedYear = params.year ?? params.schoolYear ?? activeTerm.schoolYear;
-  const selectedSem = params.sem ?? params.semester ?? activeTerm.semester;
-  const selectedTerm =
-    selectedYear === "all" || selectedSem === "all"
-      ? null
-      : parseTerm(selectedYear, selectedSem);
-  if (selectedYear !== "all" && selectedSem !== "all" && !isValidTerm(selectedTerm)) {
+  // Explicit "all" values are kept so they survive faculty, print and export links.
+  const termSelection = resolveTermSelection(params, activeTerm);
+  const selectedTerm = termSelection.selectedTerm;
+  if (termSelection.invalid) {
     return (
       <div className="alert alert-error">
         The requested school year and semester are not a valid academic period. Nothing was
@@ -88,57 +88,41 @@ export default async function SummaryPage({
   // The Attendance Summary is CET-only. A saved or hand-edited department query
   // parameter must never widen the roster or course scope to another college.
   const department: string = CET_COLLEGE_CODE;
-  const [courses, collegeOptions, unassignedFaculty] = await Promise.all([
+  const [courses, collegeOptions, departmentFacultyCount, classification] = await Promise.all([
     getCourses(),
     getCollegeOptions(),
-    prisma.faculty.count({ where: { departmentId: null } }),
+    // Count the same authoritative CET roster the summary queries use.
+    prisma.faculty.count({ where: cetFacultyWhere() }),
+    selectedTerm
+      ? resolveProgramFaculty({ term: selectedTerm })
+      : Promise.resolve(null),
   ]);
+  // `college` is forced to CET so a hand-edited or stale college parameter can
+  // never select another college's programs, filter state, links or labels.
   const scope = normalizeScopeSelection(collegeOptions, {
-    college: params.college,
+    college: CET_COLLEGE_CODE,
     program: params.program,
   });
   const course = scope.program ? courses.find((c) => c.code === scope.program) : undefined;
   const scopedCourseIds = scope.program
     ? courses.filter((c) => c.code === scope.program).map((c) => c.id)
-    : department
-      ? courses
-          .filter((c) =>
-            department === "unassigned"
-              ? c.collegeId == null
-              : c.college?.code.toUpperCase() === department.toUpperCase(),
-          )
-          .map((c) => c.id)
-      : scope.college === "unassigned"
-        ? courses.filter((c) => c.collegeId == null).map((c) => c.id)
-        : scope.college
-          ? courses.filter((c) => c.college?.code === scope.college).map((c) => c.id)
-          : null;
+    : courses
+        .filter((c) => c.college?.code.toUpperCase() === department.toUpperCase())
+        .map((c) => c.id);
   const departmentName =
-    department === "unassigned"
-      ? "Faculty without a department"
-      : department
-        ? collegeOptions.colleges.find((c) => c.code === department)?.name ?? department
-        : null;
-  const scopeLabel = departmentName
-    ? `${department} — ${departmentName} (faculty roster)`
-    : course
-      ? `${course.code}${course.college ? ` — ${course.college.name}` : ""}`
-      : scope.college === "unassigned"
-        ? `Unassigned programs (${scopedCourseIds?.length ?? 0})`
-        : scope.college
-          ? `${scope.college} — ${collegeOptions.colleges.find((c) => c.code === scope.college)?.name ?? ""} (${scopedCourseIds?.length ?? 0} program(s))`
-          : "All colleges";
-  // Distinguish "nobody scheduled in this range" from "this department has no
-  // reviewed roster members yet", so an empty table is never mistaken for zero
-  // attendance.
-  const departmentFacultyCount = department
-    ? department === "unassigned"
-      ? unassignedFaculty
-      : await prisma.faculty.count({ where: { department: { code: department } } })
-    : null;
+    collegeOptions.colleges.find(
+      (c) => c.code.toUpperCase() === department.toUpperCase(),
+    )?.name ?? department;
+  const scopeLabel = `${department} — ${departmentName} (faculty roster)`;
   const summary = await buildSummary(start, end, scopedCourseIds ?? undefined, selectedTerm, {
     departmentCode: department || null,
+    programFaculty: classification,
   });
+  const minorOnlyExcludedCount = classification?.available
+    ? course
+      ? countExcludedFacultyForProgram(classification, course.code)
+      : classification.minorOnlyExcludedCount
+    : 0;
   const period = selectedTerm
     ? await getAcademicPeriod(selectedTerm.schoolYear, selectedTerm.semester)
     : null;
@@ -157,9 +141,7 @@ export default async function SummaryPage({
     ...(course ? { program: course.code } : {}),
     ...(scope.college ? { college: scope.college } : {}),
     ...(department ? { department } : {}),
-    ...(selectedTerm
-      ? { schoolYear: selectedTerm.schoolYear, semester: selectedTerm.semester }
-      : {}),
+    ...termSelectionQuery(termSelection),
   });
 
   const facultyFilterId = Number(params.faculty);
@@ -167,6 +149,12 @@ export default async function SummaryPage({
     Number.isInteger(facultyFilterId) && facultyFilterId > 0
       ? summary.faculty.find((f) => f.facultyId === facultyFilterId) ?? null
       : null;
+  const shownIncomplete = selectedFaculty
+    ? incompleteScopesForFaculty(selectedFaculty)
+    : summary.incomplete;
+  const hasScheduledHours = selectedFaculty
+    ? selectedFaculty.scheduledHours > 0
+    : summary.totals.scheduledHours > 0;
 
   // Charts read the same buildSummary result as the cards and table. The
   // individual view narrows the data; everything else stays untouched.
@@ -210,67 +198,67 @@ export default async function SummaryPage({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-        <div className="min-w-0">
-          <h1 className="page-title">Attendance Summary</h1>
-          <p className="page-subtitle">{range.header}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1 text-xs font-medium text-navy">
-              <CalendarRange className="h-3.5 w-3.5" aria-hidden />
-              {formatISODate(range.start)} to {formatISODate(range.end)}
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1 text-xs text-muted">
-              <UsersRound className="h-3.5 w-3.5" aria-hidden />
-              {scopeLabel}
-            </span>
-          </div>
-          {selectedFaculty ? (
-            <p className="page-subtitle">
-              Individual summary · {selectedFaculty.name}
-              {selectedFaculty.department ? ` · ${selectedFaculty.department}` : " · no department"}
-            </p>
-          ) : null}
-        </div>
-        <section aria-label="Summary report actions" className="flex flex-wrap gap-2">
-          {canPrint ? (
-            <Link
-              href={`/summary/print?${qs.toString()}`}
-              className="btn btn-sm"
-              title="Print every faculty member in this range"
-            >
-              <Printer className="h-4 w-4" aria-hidden />
-              Print all
-            </Link>
-          ) : null}
-          {canPrint && selectedFaculty && individualPrintHref ? (
-            <Link
-              href={individualPrintHref}
-              className="btn btn-sm"
-              title={`Print ${selectedFaculty.name} only`}
-            >
-              <Printer className="h-4 w-4" aria-hidden />
-              Print this faculty
-            </Link>
-          ) : null}
-          {selectedFaculty ? (
-            <Link href={showAllHref} className="btn btn-sm">
-              <ArrowLeft className="h-4 w-4" aria-hidden />
-              Show all faculty
-            </Link>
-          ) : null}
-          {hasPermission(user, PERMISSIONS.SUMMARY_EXPORT) ? (
-            <SummaryExportButton
-              href={`/api/summary/export?${qs.toString()}`}
-              label={selectedFaculty ? "Export all to Excel" : "Export to Excel"}
-              title={
-                selectedFaculty
-                  ? "Download the full scope workbook; the export includes every faculty member"
-                  : "Download the attendance summary as an Excel workbook"
-              }
-            />
-          ) : null}
-        </section>
+      <PageHeader
+        title="Attendance Summary"
+        subtitle={range.header}
+        actions={
+          <section aria-label="Summary report actions" className="flex flex-wrap gap-2">
+            {canPrint ? (
+              <Link
+                href={`/summary/print?${qs.toString()}`}
+                className="btn btn-sm"
+                title="Print every faculty member in this range"
+              >
+                <Printer className="h-4 w-4" aria-hidden />
+                Print all
+              </Link>
+            ) : null}
+            {canPrint && selectedFaculty && individualPrintHref ? (
+              <Link
+                href={individualPrintHref}
+                className="btn btn-sm"
+                title={`Print ${selectedFaculty.name} only`}
+              >
+                <Printer className="h-4 w-4" aria-hidden />
+                Print this faculty
+              </Link>
+            ) : null}
+            {selectedFaculty ? (
+              <Link href={showAllHref} className="btn btn-sm">
+                <ArrowLeft className="h-4 w-4" aria-hidden />
+                Show all faculty
+              </Link>
+            ) : null}
+            {hasPermission(user, PERMISSIONS.SUMMARY_EXPORT) ? (
+              <SummaryExportButton
+                href={`/api/summary/export?${qs.toString()}`}
+                label={selectedFaculty ? "Export all to Excel" : "Export to Excel"}
+                title={
+                  selectedFaculty
+                    ? "Download the full scope workbook; the export includes every faculty member"
+                    : "Download the attendance summary as an Excel workbook"
+                }
+              />
+            ) : null}
+          </section>
+        }
+      />
+      <div className="mt-2 flex flex-wrap gap-2">
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1 text-xs font-medium text-navy">
+          <CalendarRange className="h-3.5 w-3.5" aria-hidden />
+          {formatISODate(range.start)} to {formatISODate(range.end)}
+        </span>
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-white px-2.5 py-1 text-xs text-muted">
+          <UsersRound className="h-3.5 w-3.5" aria-hidden />
+          {scopeLabel}
+        </span>
       </div>
+      {selectedFaculty ? (
+        <p className="page-subtitle">
+          Individual summary · {selectedFaculty.name}
+          {selectedFaculty.department ? ` · ${selectedFaculty.department}` : " · no department"}
+        </p>
+      ) : null}
 
       {selectedTerm ? (
         <div className="rounded-md border border-line bg-white px-3 py-2 text-xs">
@@ -286,6 +274,25 @@ export default async function SummaryPage({
       {boundaryWarning ? (
         <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           {boundaryWarning}
+        </div>
+      ) : null}
+
+      {classification?.notice ? (
+        <div className="alert alert-warn" role="status">
+          {classification.notice}
+        </div>
+      ) : null}
+
+      {classification?.available && minorOnlyExcludedCount > 0 ? (
+        <div className="rounded-md border border-line bg-white px-3 py-2 text-xs" role="status">
+          {minorOnlyExcludedCount} faculty excluded as minor-only
+        </div>
+      ) : null}
+
+      {summary.minorSlotsExcluded > 0 ? (
+        <div className="rounded-md border border-line bg-white px-3 py-2 text-xs" role="status">
+          {summary.minorSlotsExcluded} minor slot
+          {summary.minorSlotsExcluded === 1 ? "" : "s"} excluded from this summary.
         </div>
       ) : null}
 
@@ -310,7 +317,7 @@ export default async function SummaryPage({
             <label className="label" htmlFor="year">
               Academic year
             </label>
-            <select id="year" name="year" defaultValue={selectedYear} className="input">
+            <select id="year" name="year" defaultValue={termSelection.rawYear} className="input">
               {years.map((y) => (
                 <option key={y} value={y}>
                   {y}
@@ -323,7 +330,7 @@ export default async function SummaryPage({
             <label className="label" htmlFor="sem">
               Semester
             </label>
-            <select id="sem" name="sem" defaultValue={selectedSem} className="input">
+            <select id="sem" name="sem" defaultValue={termSelection.rawSemester} className="input">
               <option value="1st Semester">1st Semester</option>
               <option value="2nd Semester">2nd Semester</option>
               <option value="Summer">Summer</option>
@@ -333,7 +340,7 @@ export default async function SummaryPage({
           <CollegeCourseFilter
             colleges={collegeOptions.colleges}
             unassigned={collegeOptions.unassigned}
-            college={scope.college ?? ""}
+            college={department}
             program={scope.program ?? ""}
             idPrefix="summary"
           />
@@ -362,22 +369,27 @@ export default async function SummaryPage({
           : "All semesters."}{" "}
         Generated {formatISODate(todayUtc())}.
       </p>
-      {summary.incomplete.length > 0 ? (
+      {shownIncomplete.length > 0 ? (
         <div className="alert alert-warn block">
           <p className="font-semibold">
-            Incomplete attendance: {summary.incomplete.length} date/program scope(s) are not encoded.
+            Incomplete attendance: {shownIncomplete.length} date/program scope(s) are not encoded.
           </p>
           <p className="mt-1">
             These are excluded from absent hours (they are not absences). Encode them for a complete
             evaluation:
           </p>
           <p className="mt-1 text-xs">
-            {summary.incomplete.map((i) => `${i.date} ${i.course}`).join("; ")}
+            {shownIncomplete.map((i) => `${i.date} ${displayProgramCode(i.course)}`).join("; ")}
           </p>
         </div>
-      ) : (
+      ) : hasScheduledHours ? (
         <div className="alert alert-success">
           All scheduled date/program scopes in this range are encoded.
+        </div>
+      ) : (
+        <div className="alert alert-info">
+          No scheduled faculty hours exist in this range. No attendance completeness result is
+          available.
         </div>
       )}
 
@@ -394,7 +406,11 @@ export default async function SummaryPage({
           />
           <AttendanceStatCard
             label="Encoded hours"
-            value={selectedFaculty ? selectedFaculty.encodedScheduledHours : summary.totals.scheduledHours}
+            value={
+              selectedFaculty
+                ? selectedFaculty.encodedScheduledHours
+                : summary.totals.encodedScheduledHours
+            }
             detail="Present or absent"
             icon={CalendarRange}
           />
@@ -496,7 +512,7 @@ export default async function SummaryPage({
                   {selectedFaculty.daily.map((row) => (
                     <tr key={`${row.date}-${row.course}`}>
                       <td className="whitespace-nowrap">{row.date}</td>
-                      <td>{row.course}</td>
+                      <td>{displayProgramCode(row.course)}</td>
                       <td className="text-right">{row.scheduledHours}</td>
                       <td className="text-right text-green-700">{row.presentHours}</td>
                       <td className="text-right text-red-700">{row.absentHours}</td>
@@ -537,7 +553,7 @@ export default async function SummaryPage({
               <ul className="space-y-1 text-sm">
                 {selectedFaculty.reasons.map((r, i) => (
                   <li key={`${r.date}-${i}`}>
-                    <strong>{r.date}</strong> ({r.course}): {r.reason}
+                    <strong>{r.date}</strong> ({displayProgramCode(r.course)}): {r.reason}
                   </li>
                 ))}
               </ul>
@@ -599,7 +615,7 @@ export default async function SummaryPage({
                     <td className="whitespace-nowrap text-xs text-muted">
                       {f.department ?? "No department"}
                     </td>
-                    <td className="text-right">{f.encodedScheduledHours}</td>
+                    <td className="text-right">{f.scheduledHours}</td>
                     <td className="text-right text-green-700">{f.presentHours}</td>
                     <td className="text-right text-red-700">{f.absentHours}</td>
                     <td className="text-right text-muted">{f.unencodedHours}</td>
@@ -639,10 +655,8 @@ export default async function SummaryPage({
                         <span className="text-xs">
                           {q
                             ? "No faculty match your search."
-                            : department && departmentFacultyCount === 0
-                              ? department === "unassigned"
-                                ? "Every registered faculty member already has a department, so there is nobody in this scope."
-                                : `No registered faculty belong to ${department} yet. Assign departments on Master Data before summarizing it.`
+                            : departmentFacultyCount === 0
+                              ? `No registered faculty belong to ${department} yet. Assign departments on Master Data before summarizing it.`
                               : "No attendance records exist within the selected range."}
                         </span>
                       </div>
@@ -669,7 +683,7 @@ export default async function SummaryPage({
             {summary.faculty.flatMap((f) =>
               f.reasons.map((r, i) => (
                 <li key={`${f.facultyId}-${i}`}>
-                  <strong>{f.name}</strong> — {r.date} ({r.course}): {r.reason}
+                  <strong>{f.name}</strong> — {r.date} ({displayProgramCode(r.course)}): {r.reason}
                 </li>
               )),
             )}

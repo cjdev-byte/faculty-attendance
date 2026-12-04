@@ -14,6 +14,7 @@ import {
   savePeriod,
   saveSettings,
 } from "./actions";
+import { PageHeader } from "@/components/ui/PageHeader";
 
 const PERIOD_STATUS_LABEL: Record<string, string> = {
   ACTIVE: "Active",
@@ -68,7 +69,10 @@ export default async function SettingsPage() {
 
   return (
     <div className="max-w-4xl space-y-6">
-      <h1 className="page-title">Settings</h1>
+      <PageHeader
+        title="Settings"
+        subtitle="Configure the school identity, active academic term, and registered academic periods."
+      />
 
       <div className="card">
         <h2 className="mb-3 section-title">School header and signatories</h2>
@@ -344,6 +348,7 @@ export default async function SettingsPage() {
                               action={activatePeriod}
                               label="Make active"
                               fields={{ schoolYear: p.schoolYear, semester: p.semester }}
+                              pendingLabel="Activating…"
                             />
                           ) : null}
                         </div>

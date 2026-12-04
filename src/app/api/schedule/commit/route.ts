@@ -1,13 +1,25 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
+import {
+  UserFacingError,
+  publicApiError,
+  withApiErrorHandling,
+} from "@/lib/api-error";
 import { getCurrentUser, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
-import { commitPlan, AmbiguousFacultyError, type ImportPlan, type ImportScope } from "@/lib/import";
+import {
+  commitPlan,
+  AmbiguousFacultyError,
+  type ImportPlan,
+  type ImportScope,
+} from "@/lib/import";
 import { parseTerm, isValidTerm } from "@/lib/terms";
 import { writeAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { normalizeCourseCode } from "@/lib/college-catalog";
 import { formatISODate } from "@/lib/dates";
 import { describeDuplicateImport, importChecksum } from "@/lib/import-checksum";
+import { importFileSizeError, ImportRowLimitError } from "@/lib/import-limits";
 import { getAcademicPeriod, saveAcademicPeriod } from "@/lib/academic-period";
 import {
   describeImportRange,
@@ -17,7 +29,7 @@ import {
 
 export const maxDuration = 300;
 
-export async function POST(request: Request) {
+export const POST = withApiErrorHandling(async (request: Request) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (!hasPermission(user, PERMISSIONS.SCHEDULE_IMPORT)) {
@@ -34,6 +46,8 @@ export async function POST(request: Request) {
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "No file uploaded." }, { status: 400 });
   }
+  const sizeError = importFileSizeError(file.size);
+  if (sizeError) return NextResponse.json({ error: sizeError }, { status: 400 });
 
   const target = parseTerm(String(form.get("schoolYear") ?? ""), String(form.get("semester") ?? ""));
   if (!target || !isValidTerm(target)) {
@@ -56,7 +70,7 @@ export async function POST(request: Request) {
     facultyAssignments = parseFacultyAssignments(form.get("facultyAssignments"));
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Invalid faculty assignments." },
+      { error: publicApiError(error, "Invalid faculty assignments.") },
       { status: 400 },
     );
   }
@@ -134,6 +148,7 @@ export async function POST(request: Request) {
         checksum,
         facultyAssignments,
         reprocessOnly,
+        persistClassification: !reprocessOnly,
         // Reprocess is schedule-only by design (its confirmation text promises
         // no attendance records are written), so never pre-create rows there.
         attendanceRange: !reprocessOnly && range.resolved.start && range.resolved.end
@@ -157,7 +172,9 @@ export async function POST(request: Request) {
         result.unchanged
       } unchanged, ${result.skippedOutOfScope} outside scope${
         reprocessOnly ? `, ${result.skippedNew} new slot(s) skipped` : ""
-      }, ${result.ambiguousUnlinked} ambiguous instructor link(s) left unlinked.${
+      }, ${result.ambiguousUnlinked} ambiguous instructor link(s) left unlinked, ${
+        result.conflictWarnings
+      } instructor conflict warning(s) imported for review.${
         result.batchId ? ` Batch #${result.batchId}.` : ""
       } ${describeImportRange(range.resolved)}: ${result.attendanceRowsCreated} unencoded attendance row(s) pre-created across ${result.attendanceDates} date(s).${
         mismatches ? ` Term mismatch warning: ${mismatches}` : ""
@@ -165,6 +182,7 @@ export async function POST(request: Request) {
     );
     return NextResponse.json({
       result,
+      classificationSnapshotId: result.classificationSnapshotId,
       termWarning: mismatches || null,
       range: {
         mode: range.resolved.mode,
@@ -174,18 +192,34 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
+    if (error instanceof ImportRowLimitError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     if (error instanceof AmbiguousFacultyError) {
       return NextResponse.json(
         { error: error.message, code: error.code, entries: error.entries },
         { status: 409 },
       );
     }
+    // Two imports can pass the pre-flight duplicate check and race to insert the
+    // same meeting. The database identity constraint rejects the loser; report a
+    // readable conflict instead of leaking a raw Prisma error with file paths.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return NextResponse.json(
+        {
+          error:
+            "Another import saved the same schedule at the same time. No duplicate was created; refresh and review before retrying.",
+          code: "IMPORT_CONFLICT",
+        },
+        { status: 409 },
+      );
+    }
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Import failed. No changes were saved." },
+      { error: publicApiError(error, "Import failed. No changes were saved.") },
       { status: 400 },
     );
   }
-}
+});
 
 // The import UI sends one JSON object: normalized instructor name -> faculty id.
 // Only positive integer ids are accepted; anything else is rejected before the
@@ -196,16 +230,16 @@ function parseFacultyAssignments(raw: FormDataEntryValue | null): Record<string,
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new Error("Faculty assignments were not valid JSON.");
+    throw new UserFacingError("Faculty assignments were not valid JSON.");
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Faculty assignments must be an object.");
+    throw new UserFacingError("Faculty assignments must be an object.");
   }
   const result: Record<string, number> = {};
   for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
     const id = Number(value);
     if (!key.trim() || !Number.isInteger(id) || id <= 0) {
-      throw new Error("Each faculty assignment must use a positive faculty id.");
+      throw new UserFacingError("Each faculty assignment must use a positive faculty id.");
     }
     result[key] = id;
   }

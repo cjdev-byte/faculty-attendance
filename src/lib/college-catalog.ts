@@ -53,6 +53,16 @@ export const PROGRAM_CATALOG: CatalogProgram[] = [
   },
 ];
 
+export const TARGET_PROGRAM_CODES = ["BSIT", "ACT", "BLIS", "BSCS", "BSCE-SE"] as const;
+
+const PROGRAM_ALIASES: Record<string, string> = {
+  BSCE: "BSCE-SE",
+};
+
+const PROGRAM_DISPLAY_CODES: Record<string, string> = {
+  "BSCE-SE": "BSCE",
+};
+
 // Course codes are compared without regard to case or repeated whitespace, so
 // "bsit" and "BSIT" are the same program. The original
 // value is still stored in Course.sourceCode for provenance.
@@ -63,10 +73,22 @@ export function normalizeCourseCode(raw: string | null | undefined): string {
     .toUpperCase();
 }
 
+/** Map known program aliases (e.g. "BSCE") to canonical database codes ("BSCE-SE"). */
+export function canonicalProgramCode(raw: string | null | undefined): string {
+  const code = normalizeCourseCode(raw);
+  return code ? PROGRAM_ALIASES[code] ?? code : "";
+}
+
+/** Display program code for UI/reports (maps "BSCE-SE" -> "BSCE"). */
+export function displayProgramCode(raw: string | null | undefined): string {
+  const canonical = canonicalProgramCode(raw);
+  return canonical ? PROGRAM_DISPLAY_CODES[canonical] ?? canonical : "";
+}
+
 const BY_CODE = new Map(PROGRAM_CATALOG.map((p) => [p.code, p]));
 
 export function programForCode(raw: string | null | undefined): CatalogProgram | null {
-  const code = normalizeCourseCode(raw);
+  const code = canonicalProgramCode(raw);
   return code ? BY_CODE.get(code) ?? null : null;
 }
 

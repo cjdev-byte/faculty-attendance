@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { withApiErrorHandling } from "@/lib/api-error";
 import { getCurrentUser, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
@@ -9,7 +10,7 @@ function validScope(scopeKey: string) {
   return scopeKey.startsWith("encode:") && scopeKey.length <= 300;
 }
 
-export async function GET(request: Request) {
+export const GET = withApiErrorHandling(async (request: Request) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (!hasPermission(user, PERMISSIONS.ATTENDANCE_ENCODE)) {
@@ -29,9 +30,9 @@ export async function GET(request: Request) {
   return NextResponse.json({
     draft: { payload: draft.payload, version: draft.version, updatedAt: draft.updatedAt },
   });
-}
+});
 
-export async function PUT(request: Request) {
+export const PUT = withApiErrorHandling(async (request: Request) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (!hasPermission(user, PERMISSIONS.ATTENDANCE_ENCODE)) {
@@ -84,9 +85,9 @@ export async function PUT(request: Request) {
   });
 
   return NextResponse.json({ ok: true, version: saved.version, updatedAt: saved.updatedAt });
-}
+});
 
-export async function DELETE(request: Request) {
+export const DELETE = withApiErrorHandling(async (request: Request) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (!hasPermission(user, PERMISSIONS.ATTENDANCE_ENCODE)) {
@@ -101,4 +102,4 @@ export async function DELETE(request: Request) {
   await prisma.attendanceDraft.deleteMany({ where: { userId: user.id, scopeKey } });
   await writeAudit(user.id, "attendance.draft.discard", `Discarded draft ${scopeKey}.`);
   return NextResponse.json({ ok: true });
-}
+});

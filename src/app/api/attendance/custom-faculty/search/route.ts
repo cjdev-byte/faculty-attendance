@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
+import { publicApiError, withApiErrorHandling } from "@/lib/api-error";
 import { getCurrentUser, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { parseTerm, isValidTerm } from "@/lib/terms";
 import { parseISODate, todayUtc } from "@/lib/dates";
 import { searchFacultyForSheet } from "@/lib/custom-sheet-faculty";
 
-export async function GET(request: Request) {
+export const GET = withApiErrorHandling(async (request: Request) => {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   if (!hasPermission(user, PERMISSIONS.ATTENDANCE_PRINT)) {
@@ -37,8 +38,8 @@ export async function GET(request: Request) {
     return NextResponse.json({ results });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Error searching faculty" },
+      { error: publicApiError(err, "Error searching faculty") },
       { status: 500 },
     );
   }
-}
+});

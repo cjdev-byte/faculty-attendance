@@ -3,11 +3,14 @@ import { requirePermission, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { findDuplicateFacultyRows } from "@/lib/faculty-department";
+import { getCollegeOptions } from "@/lib/colleges";
+import { DepartmentsManager } from "./DepartmentsManager";
 import { FacultyManager } from "./FacultyManager";
 import { ProgramsManager } from "./ProgramsManager";
 import { RoomsManager } from "./RoomsManager";
+import { PageHeader } from "@/components/ui/PageHeader";
 
-type TabId = "faculty" | "programs" | "rooms";
+type TabId = "faculty" | "departments" | "programs" | "rooms";
 
 export default async function MasterPage({
   searchParams,
@@ -22,9 +25,12 @@ export default async function MasterPage({
   const rq = (params.rq ?? "").trim();
   // The active section is a URL parameter so a search inside a tab keeps the
   // user on that tab after the page reloads (F6).
-  const tab: TabId = params.tab === "programs" || params.tab === "rooms" ? params.tab : "faculty";
+  const tab: TabId =
+    params.tab === "departments" || params.tab === "programs" || params.tab === "rooms"
+      ? params.tab
+      : "faculty";
 
-  const [faculty, courses, rooms, roster] = await Promise.all([
+  const [faculty, courses, rooms, roster, collegeOptions] = await Promise.all([
     prisma.faculty.findMany({
       where: fq ? { fullName: { contains: fq, mode: "insensitive" } } : undefined,
       include: {
@@ -58,6 +64,7 @@ export default async function MasterPage({
       },
       orderBy: [{ surname: "asc" }, { fullName: "asc" }],
     }),
+    getCollegeOptions(),
   ]);
 
   const duplicates = findDuplicateFacultyRows(
@@ -79,22 +86,21 @@ export default async function MasterPage({
 
   const tabs: { id: TabId; label: string; count: number }[] = [
     { id: "faculty", label: "Faculty", count: faculty.length },
+    { id: "departments", label: "Departments", count: collegeOptions.colleges.length },
     { id: "programs", label: "Programs", count: courses.length },
     { id: "rooms", label: "Rooms", count: rooms.length },
   ];
 
   return (
     <div className="min-w-0 space-y-6">
-      <div>
-        <h1 className="page-title">Master Data</h1>
-        <p className="page-subtitle">
-          Manage CET faculty, programs, and rooms for the College of Engineering and Technology.
-        </p>
-      </div>
+      <PageHeader
+        title="Master Data"
+        subtitle="Manage CET faculty, programs, and rooms for the College of Engineering and Technology."
+      />
 
-      {/* Section switcher. This changes which view is shown (a navigation
-          choice), so it uses links with aria-current rather than the ARIA
-          tablist pattern, which is not meant for page navigation. */}
+      {/* Section switcher. Chrome-style connected tabs: the active tab carries no
+          bottom border so its white surface merges with the workspace below, and
+          pseudo-elements create curved shoulder transitions at the bottom corners. */}
       <nav
         aria-label="Master data sections"
         className="flex gap-1 overflow-x-auto border-b border-line"
@@ -107,10 +113,14 @@ export default async function MasterPage({
               href={tabHref(t.id)}
               aria-current={active ? "page" : undefined}
               className={
-                "-mb-px inline-flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-2 text-sm font-medium transition-colors " +
+                "shrink-0 items-center gap-2 px-3.5 py-2 text-sm font-medium transition-colors relative z-10 whitespace-nowrap " +
                 (active
-                  ? "border-navy font-semibold text-navy"
-                  : "border-transparent text-muted hover:text-ink")
+                  ? "bg-white text-navy border border-line border-t border-l border-r border-b-0 rounded-t-lg bottom-[-1px] " +
+                    "before:content-[''] before:absolute before:bottom-[-16px] before:left-[-1px] before:w-[16px] before:h-[16px] " +
+                    "before:bg-white before:border-b-0 before:border-t-0 before:border-r-0 before:border-l-[1px] before:border-line before:rounded-bl-[16px] " +
+                    "after:content-[''] after:absolute after:bottom-[-16px] after:right-[-1px] after:w-[16px] after:h-[16px] " +
+                    "after:bg-white after:border-b-0 after:border-t-0 after:border-l-0 after:border-r-[1px] after:border-line after:rounded-br-[16px]"
+                  : "text-muted border-b border-transparent hover:text-ink")
               }
             >
               {t.label}
@@ -130,9 +140,18 @@ export default async function MasterPage({
         />
       ) : null}
 
+      {tab === "departments" ? (
+        <DepartmentsManager
+          colleges={collegeOptions.colleges.map(({ id, code, name }) => ({ id, code, name }))}
+          faculty={roster}
+          canManage={canManage}
+        />
+      ) : null}
+
       {tab === "programs" ? (
         <ProgramsManager
           courses={courses}
+          colleges={collegeOptions.colleges.map(({ id, code, name }) => ({ id, code, name }))}
           canManage={canManage}
           cq={cq}
           hiddenParams={{ fq, rq, tab }}

@@ -1,11 +1,12 @@
 import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/session";
+import { logoutAction } from "@/app/login/actions";
+import { getPasswordChangeUser } from "@/lib/session";
 import { ChangePasswordForm } from "./ChangePasswordForm";
 import logo1 from "@/app/logo/logo1.png";
 import logo2 from "@/app/logo/logo2.png";
 
 export default async function ChangePasswordPage() {
-  const user = await getCurrentUser();
+  const user = await getPasswordChangeUser();
   if (!user) redirect("/login");
 
   return (
@@ -33,6 +34,11 @@ export default async function ChangePasswordPage() {
               <p className="mb-4 text-sm text-muted">Set a new password for your account.</p>
             )}
             <ChangePasswordForm />
+            <form action={logoutAction} className="mt-4">
+              <button type="submit" className="btn w-full">
+                Sign out
+              </button>
+            </form>
           </div>
         </div>
       </div>

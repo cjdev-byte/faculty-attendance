@@ -95,6 +95,30 @@ export function formatLong(value: Date): string {
   return `${WEEKDAY_NAMES[d.getUTCDay()]}, ${d.toISOString().slice(0, 10)}`;
 }
 
+// Compact date range for display, e.g. "Dec 1–15, 2026" or "Dec 31–Jan 15, 2026".
+export function formatCompactRange(start: Date, end: Date): string {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+  const yearFmt = new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const startMonth = fmt.format(start);
+  const endMonth = fmt.format(end);
+  const startDay = start.getUTCDate();
+  const endDay = end.getUTCDate();
+  const startYear = yearFmt.format(start);
+  const endYear = yearFmt.format(end);
+
+  if (startMonth === endMonth && startYear === endYear) {
+    return `${startMonth} ${startDay}\u2013${endDay}, ${startYear}`;
+  }
+  return `${startMonth} ${startDay}\u2013${endMonth} ${endDay}, ${endYear}`;
+}
+
 // Convert "HH:mm" to minutes since midnight.
 export function timeToMinutes(time: string): number {
   const [h, m] = time.split(":").map(Number);

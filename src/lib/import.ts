@@ -17,21 +17,30 @@ import {
 } from "@/lib/faculty-membership";
 import { normalizeSemester } from "@/lib/terms";
 import {
-  eachDate,
   formatISODate,
   hoursOfRange,
   timeToMinutes,
   WEEKDAY_NAMES,
 } from "@/lib/dates";
+import { attendanceDatesWithRows } from "@/lib/import-dates";
+import { assertImportRowLimit } from "@/lib/import-limits";
 import type { Prisma } from "@prisma/client";
 import { programNameFor } from "@/lib/program-names";
 import {
   COLLEGE_DEFS,
+  PROGRAM_CATALOG,
   UNASSIGNED_COLLEGE_VALUE,
   collegeNameFor,
   normalizeCourseCode,
   programForCode,
 } from "@/lib/college-catalog";
+import {
+  classifySolidFaculty,
+  type ClassificationEvidence,
+  type SolidFacultyOptions,
+  type SolidFacultyResult,
+} from "@/lib/solid-faculty";
+import { extractClassificationEvidenceFromBuffer } from "@/lib/classification-evidence";
 
 export type ImportTargetTerm = { schoolYear: string; semester: string };
 
@@ -79,12 +88,17 @@ export type PlannedSlot = {
 };
 
 // How an overlapping pair should be read by a human reviewer:
-//   CONFLICT  — different classes booked on the same instructor at the same time.
-//   COMBINED  — the same subject taught to two sections at once (may be an
+//   CONFLICT  — warning: different classes booked on the same instructor at the
+//               same time. Imported for administrative review, never auto-resolved.
+//   COMBINED  — info: the same subject taught to two sections at once (may be an
 //               intentional combined class; still needs a decision).
-//   DUPLICATE — one class recorded twice (same CN, or same subject+section under
-//               different CNs) with overlapping times. Not a real conflict.
+//   DUPLICATE — info: one class recorded twice (same CN, or same subject+section
+//               under different CNs) with overlapping times. Not a real conflict.
+// None of these findings block an otherwise valid workbook. Only unsafe data
+// (missing columns, invalid faculty assignments, ambiguous instructor names)
+// stops the write.
 export type ImportConflictKind = "CONFLICT" | "COMBINED" | "DUPLICATE";
+export type ImportConflictSeverity = "warning" | "info";
 
 export type ImportConflictParty = {
   rowNumber: number;
@@ -99,7 +113,7 @@ export type ImportConflictParty = {
 
 export type ImportConflict = {
   kind: ImportConflictKind;
-  blocking: boolean;
+  severity: ImportConflictSeverity;
   facultyName: string;
   weekday: number;
   weekdays: number[];
@@ -209,6 +223,7 @@ export type ImportSummary = ImportReconciliation & {
 export type ImportPlan = {
   summary: ImportSummary;
   targetTerm: ImportTargetTerm | null;
+  solidFaculty: SolidFacultyResult;
   slots: PlannedSlot[];
   errors: { row: number; message: string }[];
   warnings: { row: number; message: string }[];
@@ -287,6 +302,8 @@ export function readRows(buffer: Buffer): {
   const sheetName = workbook.SheetNames.includes("Sheet1") ? "Sheet1" : workbook.SheetNames[0];
   const sheet = workbook.Sheets[sheetName];
   if (!sheet) return { rows: [], missingColumns: REQUIRED_COLUMNS, worksheetRows: 0 };
+  const range = sheet["!ref"] ? XLSX.utils.decode_range(sheet["!ref"]) : null;
+  if (range) assertImportRowLimit(range.e.r - range.s.r + 1);
   const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
   const rows = raw.map((row) => {
     const out: Record<string, unknown> = {};
@@ -296,8 +313,8 @@ export function readRows(buffer: Buffer): {
   const headers = new Set<string>();
   for (const row of rows) Object.keys(row).forEach((k) => headers.add(k));
   const missingColumns = REQUIRED_COLUMNS.filter((c) => !headers.has(c));
-  const range = sheet["!ref"] ? XLSX.utils.decode_range(sheet["!ref"]) : null;
   const worksheetRows = range ? range.e.r - range.s.r + 1 : raw.length + 1;
+  if (!range) assertImportRowLimit(worksheetRows);
   return { rows, missingColumns, worksheetRows };
 }
 
@@ -456,7 +473,7 @@ export function classifyOverlaps(items: OverlapCandidate[]): ImportConflict[] {
             : "Same subject and section are filed under two CNs with identical times — merge into one class number.";
     findings.push({
       kind,
-      blocking: kind === "CONFLICT",
+      severity: kind === "CONFLICT" ? "warning" : "info",
       facultyName,
       weekday: weekdays[0],
       weekdays,
@@ -545,6 +562,8 @@ export type PlanContext = {
   rooms: { id: number; code: string }[];
   existingSlots: ExistingSlot[];
   target?: ImportTargetTerm | null;
+  solidFacultyOptions?: Pick<SolidFacultyOptions, "subjectOverrides" | "cetProgramCodes">;
+  classificationEvidence?: ClassificationEvidence | null;
   worksheetRows?: number;
   missingColumns?: string[];
 };
@@ -556,6 +575,19 @@ export function planFromRows(rows: Record<string, unknown>[], ctx: PlanContext):
   const target = ctx.target ?? null;
   const missingColumns = ctx.missingColumns ?? [];
   const worksheetRows = ctx.worksheetRows ?? rows.length + 1;
+  const classificationRows =
+    ctx.classificationEvidence?.rows ??
+    rows.map((row) => ({
+      subject: cell(row["Subject"]),
+      courseCode: cell(row["Course"]),
+      cn: cell(row["CN"]),
+      section: cell(row["Section"]),
+      instructor: cell(row["Instructor"]),
+    }));
+  const classified = classifySolidFaculty(classificationRows, ctx.solidFacultyOptions);
+  const solidFaculty: SolidFacultyResult = ctx.classificationEvidence
+    ? { ...classified, evidence: ctx.classificationEvidence }
+    : classified;
   const roomById = new Map(ctx.rooms.map((r) => [r.id, r]));
   // Roster matching ignores capitalization, repeated spaces and comma spacing,
   // but never reorders name tokens or drops middle initials. Two genuinely
@@ -616,6 +648,7 @@ export function planFromRows(rows: Record<string, unknown>[], ctx: PlanContext):
     return {
       summary: emptySummary(rows.length, worksheetRows),
       targetTerm: target,
+      solidFaculty,
       slots: [],
       errors: [{ row: 0, message: `Missing required columns: ${missingColumns.join(", ")}` }],
       warnings: [],
@@ -912,6 +945,7 @@ export function planFromRows(rows: Record<string, unknown>[], ctx: PlanContext):
       },
     },
     targetTerm: target,
+    solidFaculty,
     slots,
     errors,
     warnings,
@@ -1064,12 +1098,28 @@ export async function buildPlan(
 ): Promise<ImportPlan> {
   const { rows, missingColumns, worksheetRows } = readRows(buffer);
 
-  const [courses, rooms, faculty, allExistingSlots] = await Promise.all([
+  const [courses, rooms, faculty, allExistingSlots, storedOverrides] = await Promise.all([
     prisma.course.findMany({ select: { id: true, code: true, college: { select: { code: true } } } }),
     prisma.room.findMany(),
     prisma.faculty.findMany({ include: { department: true } }),
     prisma.scheduleSlot.findMany(),
+    prisma.subjectOverride.findMany({ select: { subject: true, class: true } }),
   ]);
+  const cetProgramCodes = new Set(
+    [
+      ...PROGRAM_CATALOG.map((program) => program.code),
+      ...courses
+        .filter((course) => course.college?.code.toUpperCase() === "CET")
+        .map((course) => normalizeCourseCode(course.code)),
+    ].filter(Boolean),
+  );
+  const subjectOverrides: Record<string, "MAJOR" | "SHARED"> = {};
+  for (const override of storedOverrides) {
+    subjectOverrides[override.subject] = override.class === "MAJOR" ? "MAJOR" : "SHARED";
+  }
+  const classificationEvidence = extractClassificationEvidenceFromBuffer(buffer, {
+    cetProgramCodes,
+  });
 
   // When importing into a specific term, only compare against that term's
   // schedules so a new semester never collides with previous semesters.
@@ -1091,6 +1141,8 @@ export async function buildPlan(
     })),
     existingSlots,
     target,
+    solidFacultyOptions: { cetProgramCodes, subjectOverrides },
+    classificationEvidence,
     worksheetRows,
     missingColumns,
   });
@@ -1129,7 +1181,10 @@ export type CommitResult = {
   // Slots whose instructor matched several roster rows and was left unlinked
   // because no explicit administrator choice was supplied.
   ambiguousUnlinked: number;
+  // Confirmed instructor overlaps that were imported as review warnings.
+  conflictWarnings: number;
   batchId: number | null;
+  classificationSnapshotId: number | null;
   // Calendar range work. Rows are only ever created as unencoded (present=NULL),
   // and existing rows are skipped, so manually encoded attendance is untouched.
   attendanceRowsCreated: number;
@@ -1145,6 +1200,7 @@ export type ImportBatchMeta = {
   facultyAssignments?: Record<string, number>;
   // When true, existing slots may be updated but new slots are never created.
   reprocessOnly?: boolean;
+  persistClassification?: boolean;
   // Resolved calendar range for this import. Set only when the semester dates
   // are known; the batch stores it and attendance rows are generated within it.
   attendanceRange?: { start: Date; end: Date } | null;
@@ -1165,6 +1221,15 @@ export class AmbiguousFacultyError extends Error {
     this.name = "AmbiguousFacultyError";
     this.entries = entries;
   }
+}
+
+// Confirmed instructor conflicts are still detected and displayed, but they no
+// longer stop an import. They are imported as review warnings so administrators
+// can generate and encode attendance without editing the source workbook first.
+export function importConflictWarnings(
+  plan: Pick<ImportPlan, "conflicts">,
+): ImportConflict[] {
+  return plan.conflicts.filter((conflict) => conflict.severity === "warning");
 }
 
 export async function commitPlan(
@@ -1199,6 +1264,7 @@ export async function writePlan(
   target?: ImportTargetTerm | null,
   meta?: ImportBatchMeta,
   scope?: ImportScope | null,
+  transaction?: Prisma.TransactionClient,
 ): Promise<CommitResult> {
   if (plan.missingColumns.length > 0) {
     throw new Error(`Missing required columns: ${plan.missingColumns.join(", ")}`);
@@ -1221,13 +1287,17 @@ export async function writePlan(
     skippedOutOfScope: plan.slots.length - scopedSlots.length,
     skippedNew: 0,
     ambiguousUnlinked: 0,
+    conflictWarnings: importConflictWarnings(plan).length,
     batchId: null,
+    classificationSnapshotId: null,
     attendanceRowsCreated: 0,
     attendanceDates: 0,
   };
 
-  await prisma.$transaction(
-    async (tx) => {
+  // Callers that already own a transaction (notably the repair apply flow) pass
+  // that client so schedule writes and their audit/snapshot metadata commit or
+  // roll back together. Normal imports still open their own transaction here.
+  const runWrites = async (tx: Prisma.TransactionClient) => {
       // One canonical key for an existing meeting. Room codes are used instead
       // of ids so the key is stable before rooms are created. Every write path
       // (import, reprocess, repair) matches on this key, so the same class is
@@ -1347,11 +1417,8 @@ export async function writePlan(
       // Faculty. Matching is done on the same normalized key as the parser, not
       // on an exact case-insensitive string, so formatting differences cannot
       // create a second roster row. A name matching several rows is left
-      // unlinked unless an administrator explicitly chose one.
-      const cetCollege = await tx.college.findFirst({
-        where: { code: "CET" },
-        select: { id: true },
-      });
+      // unlinked unless an administrator explicitly chose one. An unassigned
+      // faculty row is never treated as CET; schedules do not create membership.
       const roster = await tx.faculty.findMany({
         select: {
           id: true,
@@ -1363,7 +1430,7 @@ export async function writePlan(
       const rosterRows = roster.map((row) => ({
         id: row.id,
         fullName: row.fullName,
-        departmentCode: row.department?.code ?? "CET",
+        departmentCode: row.department?.code ?? null,
       }));
       const facultyNamesByKey = new Map<string, string>();
       for (const slot of slotsToWrite) {
@@ -1384,12 +1451,12 @@ export async function writePlan(
             data: {
               fullName: name,
               surname: surnameOf(name),
-              departmentId: cetCollege?.id ?? null,
+              departmentId: null,
             },
           });
           facultyMap.set(key, created.id);
           result.facultyCreated++;
-          rosterRows.push({ id: created.id, fullName: name, departmentCode: "CET" });
+          rosterRows.push({ id: created.id, fullName: name, departmentCode: null });
         } else {
           // Ambiguous duplicate name or an explicit choice that no longer
           // exists. Never guess: the slot keeps its class data but has no
@@ -1477,10 +1544,11 @@ export async function writePlan(
         if (slotHours.size > 0) {
           const sessionByKey = new Map<string, number>();
           const attendanceRows: Prisma.AttendanceCreateManyInput[] = [];
-          for (const date of eachDate(start, end)) {
+          const attendanceDates = attendanceDatesWithRows(slotHours.values(), start, end);
+          for (const date of attendanceDates) {
             const dateKey = formatISODate(date);
             for (const [slotId, info] of slotHours) {
-              if (info.weekday !== date.getUTCDay()) continue;
+              if (info.weekday !== date.getUTCDay() || info.hours.length === 0) continue;
               const sessionKey = `${dateKey}|${info.courseId}`;
               let sessionId = sessionByKey.get(sessionKey);
               if (sessionId === undefined) {
@@ -1515,8 +1583,32 @@ export async function writePlan(
             });
             result.attendanceRowsCreated += created.count;
           }
-          result.attendanceDates = eachDate(start, end).length;
+          result.attendanceDates = attendanceDates.length;
         }
+      }
+
+      if (meta?.persistClassification && target && meta.filename) {
+        const snapshot = await tx.solidFacultySnapshot.create({
+          data: {
+            schoolYear: target.schoolYear,
+            semester: target.semester,
+            reliable: plan.solidFaculty.reliable,
+            warning: plan.solidFaculty.warning,
+            filename: meta.filename,
+            checksum: meta.checksum ?? null,
+            payload: {
+              entries: plan.solidFaculty.entries,
+              subjects: plan.solidFaculty.subjects,
+              programs: plan.solidFaculty.programs,
+              reliable: plan.solidFaculty.reliable,
+              warning: plan.solidFaculty.warning,
+              ...(plan.solidFaculty.evidence ? { evidence: plan.solidFaculty.evidence } : {}),
+            },
+            createdById: meta.importedById ?? null,
+          },
+          select: { id: true },
+        });
+        result.classificationSnapshotId = snapshot.id;
       }
 
       if (batchId) {
@@ -1526,9 +1618,13 @@ export async function writePlan(
         });
         result.batchId = batchId;
       }
-    },
-    { maxWait: 15000, timeout: 180000 },
-  );
+  };
+
+  if (transaction) {
+    await runWrites(transaction);
+  } else {
+    await prisma.$transaction(runWrites, { maxWait: 15000, timeout: 180000 });
+  }
 
   return result;
 }

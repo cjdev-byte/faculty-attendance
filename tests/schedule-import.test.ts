@@ -95,13 +95,45 @@ describe("D. no cross-program contamination", () => {
   });
 });
 
+describe("E. full-workbook program classification in the import plan", () => {
+  it("classifies raw workbook subjects before schedule validation", () => {
+    const plan = planFromRows(
+      [
+        { Subject: "CC101", Course: "BSIT", CN: "100", Section: "IT1", Instructor: "Rivas, Pauline" },
+        { Subject: "CC101", Course: "BEED", CN: "200", Section: "ED1", Instructor: "Other, Faculty" },
+      ],
+      { faculty: [], courses: [], rooms: [], existingSlots: [] },
+    );
+
+    expect(plan.solidFaculty.reliable).toBe(true);
+    expect(plan.solidFaculty.subjects).toContainEqual(
+      expect.objectContaining({ subject: "CC101", class: "SHARED-REVIEW" }),
+    );
+    expect(plan.solidFaculty.entries).toContainEqual(
+      expect.objectContaining({ program: "BSIT", instructor: "Rivas, Pauline", status: "REVIEW" }),
+    );
+  });
+
+  it("returns an explicit warning when raw rows contain no non-CET courses", () => {
+    const plan = planFromRows(
+      [{ Subject: "CC101", Course: "BSIT", CN: "100", Section: "IT1", Instructor: "Rivas, Pauline" }],
+      { faculty: [], courses: [], rooms: [], existingSlots: [] },
+    );
+
+    expect(plan.solidFaculty.reliable).toBe(false);
+    expect(plan.solidFaculty.warning).toMatch(/whole workbook|non-CET/i);
+  });
+});
+
 describe("E. faculty conflicts are detected, not resolved", () => {
   const pairOf = (c: ImportPlan["conflicts"][number]) => [c.a.cn, c.b.cn].sort().join("/");
 
   it("reports only genuine double-bookings", () => {
     expect(plan.conflicts.length).toBe(17);
     expect(new Set(plan.conflicts.map((c) => c.facultyName)).size).toBe(8);
-    expect(plan.conflicts.every((c) => c.kind === "CONFLICT" && c.blocking)).toBe(true);
+    expect(
+      plan.conflicts.every((c) => c.kind === "CONFLICT" && c.severity === "warning"),
+    ).toBe(true);
   });
 
   it("finds the conflicts the source sheet really contains", () => {
@@ -133,7 +165,7 @@ describe("E. faculty conflicts are detected, not resolved", () => {
       (c) => pairOf(c) === ["48112", "48173"].sort().join("/"),
     );
     expect(buhat).toBeDefined();
-    expect(buhat!.blocking).toBe(false);
+    expect(buhat!.severity).toBe("info");
     expect(plan.conflicts.some((c) => pairOf(c) === ["48112", "48173"].sort().join("/"))).toBe(false);
   });
 

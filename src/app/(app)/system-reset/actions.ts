@@ -79,7 +79,7 @@ export async function resetOperationalData(
     await writeAudit(
       user.id,
       "system.reset_operational",
-      `Reset operational data: ${counts.attendance} attendance record(s), ${counts.sessions} session(s), ${counts.scheduleSlots} schedule slot(s), ${counts.importBatches} import batch(es), ${counts.repairFindings} repair finding(s), ${counts.repairSources} repair source(s). Backup: ${path.basename(backup.file)}.`,
+      `Reset operational data: ${counts.attendance} attendance record(s), ${counts.sessions} session(s), ${counts.attendanceDrafts} attendance draft(s), ${counts.scheduleSlots} schedule slot(s), ${counts.importBatches} import batch(es), ${counts.repairFindings} repair finding(s), ${counts.repairSources} repair source(s). Backup: ${path.basename(backup.file)}.`,
     );
     revalidateAll();
     return {
