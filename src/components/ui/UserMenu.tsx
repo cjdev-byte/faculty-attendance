@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { LogOut, ChevronDown, User } from "lucide-react";
 import { logoutAction } from "@/app/login/actions";
+import {
+  shouldRestoreMenuTriggerFocus,
+  type MenuCloseReason,
+} from "@/lib/menu-dismiss";
 
 export function UserMenu({ user }: { user: { name: string } }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -17,23 +21,29 @@ export function UserMenu({ user }: { user: { name: string } }) {
     .toUpperCase()
     .slice(0, 2);
 
-  const close = useCallback(() => {
+  const close = useCallback((reason: MenuCloseReason = "keyboard") => {
     setIsOpen(false);
     setActiveIndex(-1);
-    triggerRef.current?.focus();
+    // Only keyboard dismissal and item activation return focus to the trigger.
+    // Restoring it after a pointer press elsewhere would scroll the sticky
+    // header into view, yanking the page to the top of whatever the user clicked.
+    if (shouldRestoreMenuTriggerFocus(reason)) triggerRef.current?.focus();
   }, []);
 
   const toggle = useCallback(() => setIsOpen((prev) => !prev), []);
 
   useEffect(() => {
+    // Only listen while the menu is open: a closed menu has nothing to dismiss,
+    // and this handler must never run (or move focus) on ordinary clicks.
+    if (!isOpen) return;
     function handleClickOutside(event: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        close();
+        close("pointer-outside");
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [close]);
+  }, [isOpen, close]);
 
   useEffect(() => {
     if (!isOpen) return;

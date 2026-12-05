@@ -111,6 +111,7 @@ export default async function MasterPage({
             <Link
               key={t.id}
               href={tabHref(t.id)}
+              scroll={false}
               aria-current={active ? "page" : undefined}
               className={
                 "shrink-0 items-center gap-2 px-3.5 py-2 text-sm font-medium transition-colors relative z-10 whitespace-nowrap " +

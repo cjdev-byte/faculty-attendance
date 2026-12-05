@@ -55,6 +55,7 @@ export function RoomsManager({
         defaultValue={rq}
         placeholder="Search room code..."
         hidden={hiddenParams}
+        scroll={false}
       />
 
       <ScrollArea className="rounded-lg border border-line" label="Rooms list">

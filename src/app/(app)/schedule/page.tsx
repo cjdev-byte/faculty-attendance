@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Form from "next/form";
 import { requirePermission, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
@@ -227,7 +228,7 @@ export default async function SchedulePage({
         }
       />
 
-      <form className="card flex flex-wrap items-end gap-4" method="get">
+      <Form className="card flex flex-wrap items-end gap-4" action="/schedule" scroll={false}>
         <div>
           <label className="label" htmlFor="year">
             Academic year
@@ -288,12 +289,12 @@ export default async function SchedulePage({
         <button className="btn btn-primary" type="submit">
           Filter
         </button>
-      </form>
+      </Form>
 
       <p className="text-xs text-muted">
         Scope: <strong>{scopeLabel}</strong> · {total} matching slot{total === 1 ? "" : "s"}.
         {hasFilters ? (
-          <Link className="btn btn-ghost btn-sm" href={clearHref}>
+          <Link className="btn btn-ghost btn-sm" scroll={false} href={clearHref}>
             Clear filters
           </Link>
         ) : null}
@@ -319,7 +320,7 @@ export default async function SchedulePage({
       {totalPages > 1 ? (
         <div className="flex items-center justify-between text-sm">
           {page > 1 ? (
-            <Link className="btn" href={pageHref(page - 1)}>
+            <Link className="btn" scroll={false} href={pageHref(page - 1)}>
               Previous
             </Link>
           ) : (
@@ -329,7 +330,7 @@ export default async function SchedulePage({
             Page {page} of {totalPages}
           </span>
           {page < totalPages ? (
-            <Link className="btn" href={pageHref(page + 1)}>
+            <Link className="btn" scroll={false} href={pageHref(page + 1)}>
               Next
             </Link>
           ) : (

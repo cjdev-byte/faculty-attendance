@@ -10,7 +10,7 @@
 
 #define AppName "Faculty Attendance and Time Log System"
 #define AppShortName "FacultyAttendance"
-#define AppVersion "1.0.4"
+#define AppVersion "1.0.5"
 #define AppPublisher "Ramon Magsaysay Memorial Colleges, Inc."
 #define AppIdGuid "600B8AEA-0913-4CAE-A52E-E9AA0B652231"
 
@@ -24,7 +24,7 @@ DefaultDirName={autopf}\FacultyAttendance
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=no
 OutputDir=..\deployment
-OutputBaseFilename=Faculty-Attendance-Installer
+OutputBaseFilename=Faculty-Attendance-Setup-v{#AppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -38,7 +38,7 @@ RestartApplications=no
 AllowNoIcons=yes
 SetupLogging=yes
 UninstallDisplayName={#AppName}
-VersionInfoVersion=1.0.4.0
+VersionInfoVersion=1.0.5.0
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

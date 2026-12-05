@@ -186,7 +186,8 @@ if ($CompileInstaller) {
         if ($LASTEXITCODE -ne 0) {
             throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
         }
-        $installerExe = Join-Path $deploymentDir "Faculty-Attendance-Installer.exe"
+        $installerName = "Faculty-Attendance-Setup-v$version.exe"
+        $installerExe = Join-Path $deploymentDir $installerName
         if (Test-Path -LiteralPath $installerExe) {
             $installerSize = (Get-Item -LiteralPath $installerExe).Length / 1MB
             Write-Host ("Installer successfully generated: {0} ({1:N2} MB)" -f $installerExe, $installerSize) -ForegroundColor Green

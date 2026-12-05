@@ -8,6 +8,10 @@ import {
   Menu as MenuIcon,
   X as XIcon,
 } from "lucide-react";
+import {
+  shouldRestoreMenuTriggerFocus,
+  type MenuCloseReason,
+} from "@/lib/menu-dismiss";
 
 export type NavLink = {
   href: string;
@@ -55,23 +59,29 @@ function AdminDropdown({ item, pathname, active }: { item: NavItem; pathname: st
   const visibleItems = item.dropdown ?? [];
   const router = useRouter();
 
-  const close = useCallback(() => {
+  const close = useCallback((reason: MenuCloseReason = "keyboard") => {
     setIsOpen(false);
     setActiveIndex(-1);
-    triggerRef.current?.focus();
+    // Pointer presses elsewhere already decided where focus goes. Only keyboard
+    // dismissal and item activation may pull focus back to this header trigger;
+    // doing it on every outside click scrolled the page to the top.
+    if (shouldRestoreMenuTriggerFocus(reason)) triggerRef.current?.focus();
   }, []);
 
   const toggle = useCallback(() => setIsOpen((prev) => !prev), []);
 
   useEffect(() => {
+    // Attach the outside-click listener only while the menu is open so a closed
+    // menu can never react to (or move focus on) an unrelated click.
+    if (!isOpen) return;
     function handleClickOutside(event: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        close();
+        close("pointer-outside");
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [close]);
+  }, [isOpen, close]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -96,7 +106,7 @@ function AdminDropdown({ item, pathname, active }: { item: NavItem; pathname: st
 
   const activate = useCallback((href: string) => {
     router.push(href, { scroll: false });
-    close();
+    close("action");
   }, [router, close]);
 
   const setIndex = useCallback((index: number) => {
@@ -266,7 +276,7 @@ export function Nav({ items, className = "" }: { items: NavItem[]; className?: s
         const topLevel = items.filter((it) => !it.dropdown);
         if (topLevel[index]) {
           event.preventDefault();
-          router.push(topLevel[index].href);
+          router.push(topLevel[index].href, { scroll: false });
           setIsDrawerOpen(false);
         }
       }
@@ -362,6 +372,7 @@ export function Nav({ items, className = "" }: { items: NavItem[]; className?: s
                       <Link
                         key={ti}
                         href={item.href}
+                        scroll={false}
                         onClick={() => setIsDrawerOpen(false)}
                         className={`flex w-full items-center gap-2 px-3 py-2 text-sm transition-colors rounded-md ${
                           matches(pathname, item.href)

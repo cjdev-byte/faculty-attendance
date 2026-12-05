@@ -1,3 +1,7 @@
+"use client";
+
+import Form from "next/form";
+
 export function SearchForm({
   action,
   name,
@@ -5,13 +9,15 @@ export function SearchForm({
   placeholder,
   hidden = {},
   className = "",
+  scroll = true,
 }: {
   action: string;
   name: string;
   defaultValue?: string;
-  placeholder: string;
+  placeholder?: string;
   hidden?: Record<string, string | undefined>;
   className?: string;
+  scroll?: boolean;
 }) {
   const hasValue = defaultValue.length > 0;
   const clearParams = new URLSearchParams();
@@ -22,9 +28,9 @@ export function SearchForm({
 
   return (
     <search className="block">
-      <form
-        method="get"
+      <Form
         action={action}
+        scroll={scroll}
         className={"flex items-center gap-2 " + className}
       >
         {Object.entries(hidden).map(([key, value]) =>
@@ -64,7 +70,7 @@ export function SearchForm({
             Clear
           </a>
         ) : null}
-      </form>
+      </Form>
     </search>
   );
 }

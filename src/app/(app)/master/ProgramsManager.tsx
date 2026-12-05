@@ -60,6 +60,7 @@ export function ProgramsManager({
         defaultValue={cq}
         placeholder="Search program code or name..."
         hidden={hiddenParams}
+        scroll={false}
       />
 
       <ScrollArea className="rounded-lg border border-line" label="Programs list">

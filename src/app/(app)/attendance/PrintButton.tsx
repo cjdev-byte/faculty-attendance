@@ -1,6 +1,7 @@
 "use client";
 
 import { Printer } from "lucide-react";
+import { printPreservingScroll } from "@/lib/print";
 
 // Print actions. The default variant is the fixed, slightly translucent action
 // bar used on long print previews: it stays reachable, is hidden while printing,
@@ -21,7 +22,7 @@ export function PrintButton({
       title={title ?? label}
       aria-label={title ?? label}
       className="btn btn-primary"
-      onClick={() => window.print()}
+      onClick={() => printPreservingScroll()}
     >
       <Printer className="h-4 w-4" aria-hidden />
       <span>{label}</span>

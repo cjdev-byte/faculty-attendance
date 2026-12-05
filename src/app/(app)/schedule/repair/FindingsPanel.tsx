@@ -71,12 +71,12 @@ export function FindingsPanel({
         </h2>
         <div className="flex gap-2">
           {page > 1 ? (
-            <Link href={prevHref} className="btn btn-sm">
+            <Link href={prevHref} scroll={false} className="btn btn-sm">
               Previous
             </Link>
           ) : null}
           {to < total ? (
-            <Link href={nextHref} className="btn btn-sm">
+            <Link href={nextHref} scroll={false} className="btn btn-sm">
               Next
             </Link>
           ) : null}

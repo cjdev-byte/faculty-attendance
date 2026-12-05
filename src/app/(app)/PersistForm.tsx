@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import Form from "next/form";
 
 // Persists ordinary filter forms (date, department, program, search) in
@@ -13,21 +14,25 @@ export function PersistForm({
   children,
   method = "get",
   action,
-  scroll = true,
+  scroll = false,
 }: {
   storageKey: string;
   className?: string;
   children: React.ReactNode;
   method?: "get" | "post";
-  // Optional client-side GET navigation target. Forms that opt in get
-  // prefetched loading UI and working useFormStatus submit feedback.
+  // Optional client-side GET navigation target. When omitted, GET forms use the
+  // current path so submitting a filter is a client navigation instead of a
+  // full page reload (which would reset the scroll position).
   action?: string;
+  /** Keep the viewport where it is after the filter navigation. */
   scroll?: boolean;
 }) {
   const ref = useRef<HTMLFormElement>(null);
   const timer = useRef<number | null>(null);
   const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
   const [restored, setRestored] = useState(false);
+  const pathname = usePathname();
+  const router = useRouter();
 
   useEffect(() => {
     const form = ref.current;
@@ -176,8 +181,10 @@ export function PersistForm({
     } catch {
       // Storage disabled: nothing to clear.
     }
-    // Reload the bare form so the server-rendered defaults apply again.
-    window.location.assign(window.location.pathname);
+    // Reset the controls to the server-rendered defaults and return to the bare
+    // form URL without reloading the document, so the viewport stays put.
+    ref.current?.reset();
+    router.replace(pathname, { scroll: false });
   }
 
   const contents = (
@@ -201,11 +208,14 @@ export function PersistForm({
     </>
   );
 
-  if (action) {
+  // GET filter forms navigate client-side to the current path (or the explicit
+  // action) so the URL updates without a document reload and `scroll={false}`
+  // keeps the reader's position. POST forms keep native submission semantics.
+  if (method === "get") {
     return (
       <Form
         ref={ref}
-        action={action}
+        action={action ?? pathname}
         scroll={scroll}
         className={className}
         onInput={scheduleSave}
@@ -221,6 +231,7 @@ export function PersistForm({
     <form
       ref={ref}
       method={method}
+      action={action}
       className={className}
       onInput={scheduleSave}
       onChange={scheduleSave}

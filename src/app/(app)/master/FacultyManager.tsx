@@ -84,6 +84,7 @@ export function FacultyManager({
         defaultValue={fq}
         placeholder="Search faculty name..."
         hidden={hiddenParams}
+        scroll={false}
       />
 
       <ScrollArea className="rounded-lg border border-line" label="Faculty list">

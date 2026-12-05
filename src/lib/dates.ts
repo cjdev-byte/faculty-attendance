@@ -97,19 +97,18 @@ export function formatLong(value: Date): string {
 
 // Compact date range for display, e.g. "Dec 1–15, 2026" or "Dec 31–Jan 15, 2026".
 export function formatCompactRange(start: Date, end: Date): string {
-  const fmt = new Intl.DateTimeFormat("en-US", {
+  const monthFmt = new Intl.DateTimeFormat("en-US", {
     month: "short",
-    day: "numeric",
     timeZone: "UTC",
   });
+  const startMonth = monthFmt.format(start);
+  const endMonth = monthFmt.format(end);
+  const startDay = start.getUTCDate();
+  const endDay = end.getUTCDate();
   const yearFmt = new Intl.DateTimeFormat("en-US", {
     year: "numeric",
     timeZone: "UTC",
   });
-  const startMonth = fmt.format(start);
-  const endMonth = fmt.format(end);
-  const startDay = start.getUTCDate();
-  const endDay = end.getUTCDate();
   const startYear = yearFmt.format(start);
   const endYear = yearFmt.format(end);
 

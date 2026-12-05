@@ -590,6 +590,7 @@ export default async function PrintPage({
         storageKey="fa:filter:attendance-print"
         className="no-print card space-y-4"
         action="/attendance/print"
+        scroll={false}
       >
         <div className="flex flex-wrap items-end gap-3">
           <div>

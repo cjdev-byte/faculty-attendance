@@ -34,7 +34,7 @@ export function PrintPageSelector({
     params.set("page", String(selected));
     if (autoPrint) params.set("autoprint", "1");
     else params.delete("autoprint");
-    router.push(`${pathname}?${params.toString()}`);
+    router.push(`${pathname}?${params.toString()}`, { scroll: false });
   }
 
   return (
@@ -86,7 +86,7 @@ export function PrintPageSelector({
               params.delete("autoprint");
               setPage("1");
               setError(null);
-              router.push(`${pathname}?${params.toString()}`);
+              router.push(`${pathname}?${params.toString()}`, { scroll: false });
             }}
           >
             Show all pages

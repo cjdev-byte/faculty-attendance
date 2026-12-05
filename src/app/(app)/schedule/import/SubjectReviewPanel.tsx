@@ -139,12 +139,16 @@ function SubjectCard({
 
   return (
     <li className="rounded-md border border-line bg-white p-3 min-w-0">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
         <div className="min-w-0">
-          <strong className="text-sm truncate min-w-0 block">{subjectLabel(subject, subjectName)}</strong>
-          <p className="text-xs text-muted truncate min-w-0 block">{context}</p>
+          <strong className="text-sm font-medium text-ink truncate min-w-0 block">
+            {subjectLabel(subject, subjectName)}
+          </strong>
+          <p className="text-xs text-muted min-w-0 block mt-0.5">
+            {context}
+          </p>
         </div>
-        <div className="flex items-end gap-2">
+        <div className="flex items-end gap-2 shrink-0">
           {confirmed ? (
             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800">
               Confirmed {existingClass}
@@ -155,7 +159,7 @@ function SubjectCard({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    className="btn btn-primary shrink-0"
+                    className="btn btn-primary btn-sm shrink-0"
                     disabled={busy != null}
                     onClick={() => decide("MAJOR")}
                   >
@@ -168,7 +172,7 @@ function SubjectCard({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    className="btn shrink-0"
+                    className="btn btn-sm shrink-0"
                     disabled={busy != null}
                     onClick={() => decide("SHARED")}
                   >
@@ -226,12 +230,12 @@ export function SubjectReviewPanel({
   ];
 
   return (
-    <section className="card space-y-3" aria-labelledby="subject-review-title">
+    <section className="card space-y-2" aria-labelledby="subject-review-title">
       <div>
         <h2 id="subject-review-title" className="text-sm font-semibold text-navy">
           Subject classification decisions
         </h2>
-        <p className="text-xs text-muted">
+        <p className="text-xs text-muted mt-1">
           Derived classes are a starting point. Confirm or override each subject below. Decisions
           apply to every program view and the Excel export.
         </p>
@@ -243,7 +247,7 @@ export function SubjectReviewPanel({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap gap-1 border-b border-line pb-2" role="tablist">
+      <div className="flex overflow-x-auto border-b border-line" role="tablist">
         {tabs.map((item) => {
           const active = tab === item.id;
           const tabHelp: Record<string, string> = {
@@ -260,16 +264,15 @@ export function SubjectReviewPanel({
                   role="tab"
                   aria-selected={active}
                   className={
-                    "shrink-0 px-3 py-1.5 text-xs font-medium transition-colors relative z-10 whitespace-nowrap " +
+                    "shrink-0 px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors " +
                     (active
-                      ? "bg-white text-navy border border-line border-t border-l border-r border-b-0 -mb-px rounded-t-lg " +
-                        "before:content-[''] before:absolute before:bottom-[-16px] before:left-[-1px] before:w-[16px] before:h-[16px] before:bg-white before:border-b-0 before:border-t-0 before:border-r-0 before:border-l-[1px] before:border-line before:rounded-bl-[16px] " +
-                        "after:content-[''] after:absolute after:bottom-[-16px] after:right-[-1px] after:w-[16px] after:h-[16px] after:bg-white after:border-b-0 after:border-t-0 after:border-l-0 after:border-r-[1px] after:border-line after:rounded-br-[16px]"
-                      : "text-muted border-b border-transparent hover:text-ink")
+                      ? "bg-white text-navy border-b-2 border-navy -mb-[1px]"
+                      : "text-muted border-b-2 border-transparent hover:bg-slate-50/50 hover:text-ink")
                   }
                   onClick={() => setTab(item.id)}
                 >
-                  {item.label} ({item.count})
+                  {item.label}{" "}
+                  <span className="text-muted font-normal opacity-80">({item.count})</span>
                 </button>
               </TooltipTrigger>
               <TooltipContent>{tabHelp[item.id]}</TooltipContent>

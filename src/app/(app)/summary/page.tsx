@@ -224,7 +224,7 @@ export default async function SummaryPage({
               </Link>
             ) : null}
             {selectedFaculty ? (
-              <Link href={showAllHref} className="btn btn-sm">
+              <Link href={showAllHref} scroll={false} className="btn btn-sm">
                 <ArrowLeft className="h-4 w-4" aria-hidden />
                 Show all faculty
               </Link>
@@ -606,6 +606,7 @@ export default async function SummaryPage({
                           ...Object.fromEntries(qs),
                           faculty: String(f.facultyId),
                         }).toString()}`}
+                        scroll={false}
                         className="text-navy underline-offset-2 hover:underline"
                         title={`Open the individual summary for ${f.name}`}
                       >

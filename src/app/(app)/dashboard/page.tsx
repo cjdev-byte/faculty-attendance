@@ -62,66 +62,45 @@ export default async function DashboardPage({
           <AttendanceStatCard
             label="Active CET faculty"
             value={facultyCount}
-            detail="Active faculty on the CET roster (roster department = CET)"
             icon={UsersRound}
           />
-          <AttendanceStatCard
-            label="Coverage"
-            value={coverage.coverage === null ? "—" : `${coverage.coverage}%`}
-            detail={
-              coverage.expectedRecords === 0
-                ? "No expected attendance in this cutoff"
-                : `${coverage.encodedRecords} of ${coverage.expectedRecords} scheduled records encoded`
-            }
-            icon={TrendingUp}
-            tone="navy"
-          />
+          <div
+            title={`Coverage = encoded ÷ expected scheduled records up to today. Attendance rate among encoded records: ${coverage.attendanceRate === null ? "none encoded" : `${coverage.attendanceRate}%`} (${coverage.presentRecords} present · ${coverage.absentRecords} absent).`}
+          >
+            <AttendanceStatCard
+              label="Coverage"
+              value={coverage.coverage === null ? "—" : `${coverage.coverage}%`}
+              detail={`${coverage.encodedRecords} of ${coverage.expectedRecords}`}
+              icon={TrendingUp}
+              tone="navy"
+            />
+          </div>
           <AttendanceStatCard
             label="Present"
             value={coverage.presentRecords}
-            detail="Explicitly marked present"
             icon={CheckCheck}
             tone="green"
           />
           <AttendanceStatCard
             label="Absent"
             value={coverage.absentRecords}
-            detail="Explicitly marked absent"
             icon={UserRoundX}
             tone={coverage.absentRecords > 0 ? "red" : "neutral"}
           />
           <AttendanceStatCard
             label="Not encoded"
             value={coverage.notEncodedRecords}
-            detail={
-              coverage.expectedRecords === 0
-                ? "No expected attendance in this cutoff"
-                : `${coverage.notEncodedRecords} of ${coverage.expectedRecords} scheduled records still unencoded`
-            }
+            detail={`${coverage.notEncodedRecords} of ${coverage.expectedRecords}`}
             icon={TrendingUp}
-            tone={coverage.notEncodedRecords > 0 ? "red" : "neutral"}
+            tone="navy"
           />
         </div>
-        {coverage.expectedRecords > 0 && (
-          <p className="mt-2 text-xs text-muted">
-            Coverage = encoded &divide; expected scheduled records up to today. Attendance rate among
-            encoded records:{coverage.attendanceRate === null ? " none encoded" : ` ${coverage.attendanceRate}%`}{" "}
-            ({coverage.presentRecords} present &middot; {coverage.absentRecords} absent).
-          </p>
-        )}
       </section>
 
       <section className="card" aria-labelledby="daily-workflow-heading">
-        <div className="mb-3 flex items-center gap-2">
-          <ChartColumnIncreasing className="h-4 w-4 text-navy" aria-hidden />
-          <h2 id="daily-workflow-heading" className="section-title">
-            Daily workflow
-          </h2>
-        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
           {hasPermission(user, PERMISSIONS.ATTENDANCE_PRINT) && (
             <div className="flex flex-col items-center gap-1 p-3 rounded-lg border border-line bg-white">
-              <span className="text-[11px] font-semibold text-muted">1</span>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Link
@@ -138,7 +117,6 @@ export default async function DashboardPage({
           )}
           {hasPermission(user, PERMISSIONS.ATTENDANCE_ENCODE) && (
             <div className="flex flex-col items-center gap-1 p-3 rounded-lg border border-line bg-white">
-              <span className="text-[11px] font-semibold text-muted">2</span>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Link
@@ -146,7 +124,7 @@ export default async function DashboardPage({
                     className="btn w-full justify-center text-sm"
                   >
                     <PenLine className="h-4 w-4" aria-hidden />
-                    Encode Attendance
+                    Encode
                   </Link>
                 </TooltipTrigger>
                 <TooltipContent>Mark present or absent for each scheduled class this cutoff.</TooltipContent>
@@ -155,7 +133,6 @@ export default async function DashboardPage({
           )}
           {hasPermission(user, PERMISSIONS.ATTENDANCE_ENCODE) && (
             <div className="flex flex-col items-center gap-1 p-3 rounded-lg border border-line bg-white">
-              <span className="text-[11px] font-semibold text-muted">3</span>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Link
@@ -163,7 +140,7 @@ export default async function DashboardPage({
                     className="btn w-full justify-center text-sm"
                   >
                     <ChartColumnIncreasing className="h-4 w-4" aria-hidden />
-                    Review Attendance
+                    Review
                   </Link>
                 </TooltipTrigger>
                 <TooltipContent>Check encoded attendance and correct any errors before finalizing.</TooltipContent>
@@ -172,7 +149,6 @@ export default async function DashboardPage({
           )}
           {hasPermission(user, PERMISSIONS.SUMMARY_VIEW) && (
             <div className="flex flex-col items-center gap-1 p-3 rounded-lg border border-line bg-white">
-              <span className="text-[11px] font-semibold text-muted">4</span>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Link
@@ -180,7 +156,7 @@ export default async function DashboardPage({
                     className="btn w-full justify-center text-sm"
                   >
                     <ChartColumnIncreasing className="h-4 w-4" aria-hidden />
-                    Attendance Summary
+                    Summary
                   </Link>
                 </TooltipTrigger>
                 <TooltipContent>View attendance coverage by program and identify unencoded records.</TooltipContent>
@@ -188,12 +164,6 @@ export default async function DashboardPage({
             </div>
           )}
         </div>
-        {coverage.notEncodedRecords > 0 && hasPermission(user, PERMISSIONS.ATTENDANCE_ENCODE) && (
-          <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            {coverage.notEncodedRecords} scheduled record{coverage.notEncodedRecords === 1 ? "" : "s"} still
-            unencoded this cutoff &mdash; encode attendance to complete the cutoff.
-          </div>
-        )}
       </section>
     </div>
   );

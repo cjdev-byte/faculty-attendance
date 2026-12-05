@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { printPreservingScroll } from "@/lib/print";
 
 // Prints once after the preview has fully rendered. Used by the "Print selected
 // page" action; a normal Print All click still uses the fixed button.
@@ -44,7 +45,7 @@ export function AutoPrint({ enabled }: { enabled: boolean }) {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
       await waitForImages();
-      if (!cancelled) window.print();
+      if (!cancelled) printPreservingScroll();
     };
 
     void run();

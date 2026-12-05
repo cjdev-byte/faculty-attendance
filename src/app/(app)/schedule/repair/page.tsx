@@ -195,6 +195,7 @@ export default async function RepairPage({
               <li key={s.id}>
                 <Link
                   href={`/schedule/repair?sourceId=${s.id}`}
+                  scroll={false}
                   className={s.id === source?.id ? "font-semibold text-navy" : "text-navy hover:underline"}
                 >
                   #{s.id} · {s.filename}
