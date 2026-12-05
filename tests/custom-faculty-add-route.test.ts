@@ -12,9 +12,13 @@ vi.mock("@/lib/session", () => ({
   getCurrentUser: vi.fn(async () => ({ id: 1 })),
   hasPermission: vi.fn(() => true),
 }));
-vi.mock("@/lib/custom-sheet-faculty", () => ({
-  addCustomFacultyToSheet: mocks.addCustomFacultyToSheet,
-}));
+vi.mock("@/lib/custom-sheet-faculty", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/custom-sheet-faculty")>();
+  return {
+    ...actual,
+    addCustomFacultyToSheet: mocks.addCustomFacultyToSheet,
+  };
+});
 vi.mock("@/lib/audit", () => ({ writeAudit: mocks.writeAudit }));
 
 import { POST } from "@/app/api/attendance/custom-faculty/add/route";
@@ -30,11 +34,20 @@ function request(body: Record<string, unknown>): Request {
 describe("custom faculty add validation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    (vi.mocked(mocks.addCustomFacultyToSheet)).mockResolvedValue({
+      ok: true as const,
+      sheetEntry: { faculty: { fullName: "Test Faculty" } },
+    });
   });
 
   it("rejects a non-numeric course id before calling the writer", async () => {
     const response = await POST(
-      request({ sheetKey: "sheet:test", date: "2026-11-16", facultyId: 5, courseId: "abc" }),
+      request({
+        sheetKey: "sheet:2026-11-16:dept-CET:2026-2027:1st Semester",
+        date: "2026-11-16",
+        facultyId: 5,
+        courseId: "abc",
+      }),
     );
 
     expect(response.status).toBe(400);
@@ -43,7 +56,12 @@ describe("custom faculty add validation", () => {
 
   it("accepts a numeric course id", async () => {
     const response = await POST(
-      request({ sheetKey: "sheet:test", date: "2026-11-16", facultyId: 5, courseId: "2" }),
+      request({
+        sheetKey: "sheet:2026-11-16:dept-CET:2026-2027:1st Semester",
+        date: "2026-11-16",
+        facultyId: 5,
+        courseId: "2",
+      }),
     );
 
     expect(response.status).toBe(200);

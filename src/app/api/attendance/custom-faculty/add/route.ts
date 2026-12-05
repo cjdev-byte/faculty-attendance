@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import { publicApiError, withApiErrorHandling } from "@/lib/api-error";
 import { getCurrentUser, hasPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
-import { parseISODate, todayUtc } from "@/lib/dates";
-import { addCustomFacultyToSheet } from "@/lib/custom-sheet-faculty";
+import { parseSheetKey, addCustomFacultyToSheet } from "@/lib/custom-sheet-faculty";
 import { writeAudit } from "@/lib/audit";
 
 export const POST = withApiErrorHandling(async (request: Request) => {
@@ -23,7 +22,6 @@ export const POST = withApiErrorHandling(async (request: Request) => {
 
   const sheetKey = String(body?.sheetKey ?? "").trim();
   const facultyId = Number(body?.facultyId);
-  const date = parseISODate(body?.date ?? null) ?? todayUtc();
   const rawCourseId = body?.courseId;
   const courseId =
     rawCourseId === null || rawCourseId === undefined || rawCourseId === ""
@@ -31,8 +29,14 @@ export const POST = withApiErrorHandling(async (request: Request) => {
       : Number(rawCourseId);
   const notes = body?.notes ? String(body.notes).trim() : undefined;
 
-  if (!sheetKey || !Number.isInteger(facultyId) || facultyId <= 0) {
-    return NextResponse.json({ error: "Invalid sheet key or faculty ID." }, { status: 400 });
+  // The sheet key is the authoritative source of the sheet's date and scope.
+  // Reject malformed keys before touching any sheet data.
+  const parsedKey = parseSheetKey(sheetKey);
+  if (!parsedKey) {
+    return NextResponse.json({ error: "Invalid sheet key." }, { status: 400 });
+  }
+  if (!Number.isInteger(facultyId) || facultyId <= 0) {
+    return NextResponse.json({ error: "Invalid faculty ID." }, { status: 400 });
   }
   if (courseId !== null && (!Number.isInteger(courseId) || courseId <= 0)) {
     return NextResponse.json({ error: "Invalid program selection." }, { status: 400 });
@@ -41,7 +45,7 @@ export const POST = withApiErrorHandling(async (request: Request) => {
   try {
     const result = await addCustomFacultyToSheet({
       sheetKey,
-      date,
+      date: new Date(`${parsedKey.date}T00:00:00`),
       facultyId,
       courseId,
       userId: user.id,

@@ -42,7 +42,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     items.push(link("/schedule", "Schedule", "B", <Clock className={ICON} />));
   if (hasPermission(user, PERMISSIONS.FACULTY_VIEW))
     items.push(link("/master", "Master Data", "B", <Database className={ICON} />));
-  if (hasPermission(user, PERMISSIONS.CALENDAR_MANAGE))
+  if (hasPermission(user, PERMISSIONS.CALENDAR_VIEW))
     items.push(link("/calendar", "Calendar", "B", <CalendarIcon className={ICON} />));
 
   const adminItems: NavLink[] = [];

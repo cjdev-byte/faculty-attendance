@@ -11,6 +11,40 @@ export type SheetScopeInput = {
   semester: string;
 };
 
+// Parsed and validated components of a sheet key. The sheet key is the
+// authoritative source of a sheet's date, scope, school year and semester;
+// client-supplied date/department values are never trusted.
+export type ParsedSheetKey = {
+  date: string; // YYYY-MM-DD
+  scope: string; // dept-<dept> | progs-<progs> | all
+  schoolYear: string;
+  semester: string;
+};
+
+const SHEET_KEY_PATTERN = /^sheet:(\d{4}-\d{2}-\d{2}):(.+):(.+):(.+)$/;
+
+/**
+ * Parse and validate a sheet key. Returns null when the key is malformed so
+ * callers can reject it before touching any sheet data.
+ */
+export function parseSheetKey(sheetKey: string): ParsedSheetKey | null {
+  const match = SHEET_KEY_PATTERN.exec(sheetKey.trim());
+  if (!match) return null;
+  const [, date, scope, schoolYear, semester] = match;
+  if (!date || !scope || !schoolYear || !semester) return null;
+  const parsed = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))));
+  if (Number.isNaN(parsed.getTime())) return null;
+  // Reject impossible calendar dates (e.g. Feb 30) that Date() silently rolls over.
+  if (
+    parsed.getUTCFullYear() !== Number(date.slice(0, 4)) ||
+    parsed.getUTCMonth() !== Number(date.slice(5, 7)) - 1 ||
+    parsed.getUTCDate() !== Number(date.slice(8, 10))
+  ) {
+    return null;
+  }
+  return { date, scope, schoolYear, semester };
+}
+
 // Deterministic unique key identifying an attendance print sheet instance.
 export function buildSheetKey(input: SheetScopeInput): string {
   const isoDate =

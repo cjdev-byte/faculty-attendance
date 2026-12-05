@@ -11,6 +11,7 @@ export const PERMISSIONS = {
   ATTENDANCE_ENCODE: "attendance.encode",
   ATTENDANCE_EDIT_PAST: "attendance.edit_past",
   // Calendar
+  CALENDAR_VIEW: "calendar.view",
   CALENDAR_MANAGE: "calendar.manage",
   // Summary
   SUMMARY_VIEW: "summary.view",
@@ -39,6 +40,7 @@ export const ALL_PERMISSIONS: { name: PermissionKey; description: string }[] = [
   { name: PERMISSIONS.ATTENDANCE_PRINT, description: "Print daily attendance sheets" },
   { name: PERMISSIONS.ATTENDANCE_ENCODE, description: "Encode attendance" },
   { name: PERMISSIONS.ATTENDANCE_EDIT_PAST, description: "Edit past attendance" },
+  { name: PERMISSIONS.CALENDAR_VIEW, description: "View no-class calendar" },
   { name: PERMISSIONS.CALENDAR_MANAGE, description: "Manage holidays and no-class days" },
   { name: PERMISSIONS.SUMMARY_VIEW, description: "View attendance summary" },
   { name: PERMISSIONS.SUMMARY_PRINT, description: "Print attendance summary" },

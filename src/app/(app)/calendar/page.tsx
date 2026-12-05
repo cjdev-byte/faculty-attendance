@@ -6,7 +6,7 @@ import { addHoliday, addHolidayRange, deleteHoliday } from "./actions";
 import { PageHeader } from "@/components/ui/PageHeader";
 
 export default async function CalendarPage() {
-  await requirePermission(PERMISSIONS.CALENDAR_MANAGE);
+  await requirePermission(PERMISSIONS.CALENDAR_VIEW);
   const holidays = await prisma.holiday.findMany({ orderBy: { date: "asc" } });
 
   return (
