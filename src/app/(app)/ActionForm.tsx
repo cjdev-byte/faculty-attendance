@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useRef, type ReactNode } from "react";
+import Form from "next/form";
 import { useConfirm } from "./confirm";
 import { actionFeedbackClass, actionFeedbackRole } from "./action-feedback";
 import type { ActionResult } from "@/app/(app)/master/actions";
@@ -30,7 +31,7 @@ export function ActionForm({
   const fieldsKey = resetOnSuccess && state?.ok ? state.message : "initial";
 
   return (
-    <form action={formAction} className={className}>
+    <Form action={formAction} className={className}>
       <div key={fieldsKey}>{children}</div>
       {state ? (
         <p role={actionFeedbackRole(state)} className={"mt-2 " + actionFeedbackClass(state)}>
@@ -41,7 +42,7 @@ export function ActionForm({
         {pending ? <progress className="loading-spinner" aria-hidden /> : null}
         <span>{pending ? pendingLabel : submitLabel}</span>
       </button>
-    </form>
+    </Form>
   );
 }
 
@@ -70,7 +71,7 @@ export function ActionButton({
   return (
     <>
       {dialog}
-      <form ref={formRef} action={formAction} className="inline">
+      <Form ref={formRef} action={formAction} className="inline">
         {Object.entries(fields).map(([k, v]) => (
           <input key={k} type="hidden" name={k} value={v} />
         ))}
@@ -100,7 +101,7 @@ export function ActionButton({
             {state.message}
           </span>
         ) : null}
-      </form>
+      </Form>
     </>
   );
 }

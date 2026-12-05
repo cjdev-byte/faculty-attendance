@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { formatLong } from "@/lib/dates";
 import { ScrollArea } from "../ScrollArea";
 import { SortableTable } from "../SortableTable";
-import { SearchForm } from "../SearchForm";
+import { PersistForm } from "../PersistForm";
 import { PageHeader } from "@/components/ui/PageHeader";
 
 export default async function AuditPage({
@@ -34,6 +34,8 @@ export default async function AuditPage({
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const query = params.action ? `&action=${encodeURIComponent(params.action)}` : "";
+  const hasValue = (params.action ?? "").length > 0;
+  const clearHref = "/audit";
 
   return (
     <div className="space-y-4">
@@ -46,13 +48,47 @@ export default async function AuditPage({
         }
       />
 
-      <SearchForm
+      <PersistForm
+        storageKey="fa:filter:audit"
         action="/audit"
-        name="action"
-        defaultValue={params.action ?? ""}
-        placeholder="Search action..."
+        scroll={false}
         className="card"
-      />
+      >
+        <div className="flex items-center gap-2">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 20 20"
+            className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+            fill="currentColor"
+          >
+            <path
+              fillRule="evenodd"
+              d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.452 4.391l3.328 3.329a.75.75 0 11-1.06 1.06l-3.329-3.328A7 7 0 012 9z"
+              clipRule="evenodd"
+            />
+          </svg>
+          <input
+            type="search"
+            name="action"
+            defaultValue={params.action ?? ""}
+            placeholder="Search action..."
+            className="input w-full pl-8"
+            aria-label="Search action..."
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="search"
+          />
+          <button type="submit" className="btn">
+            Search
+          </button>
+          {hasValue ? (
+            <Link scroll={false} href={clearHref} className="btn" title="Clear search">
+              Clear
+            </Link>
+          ) : null}
+        </div>
+      </PersistForm>
 
       <ScrollArea className="card" label="Audit log">
         <SortableTable className="data-table" label="Audit log">
@@ -97,7 +133,7 @@ export default async function AuditPage({
 
       <div className="flex items-center justify-between text-sm">
         {page > 1 ? (
-          <Link className="btn" href={`/audit?page=${page - 1}${query}`}>
+          <Link className="btn" scroll={false} href={`/audit?page=${page - 1}${query}`}>
             Previous
           </Link>
         ) : (
@@ -107,7 +143,7 @@ export default async function AuditPage({
           Page {page} of {totalPages}
         </span>
         {page < totalPages ? (
-          <Link className="btn" href={`/audit?page=${page + 1}${query}`}>
+          <Link className="btn" scroll={false} href={`/audit?page=${page + 1}${query}`}>
             Next
           </Link>
         ) : (

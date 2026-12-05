@@ -33,6 +33,7 @@ function Tab({ item, active }: { item: NavItem; active: boolean }) {
   return (
     <Link
       href={item.href}
+      scroll={false}
       role="tab"
       aria-current={active ? "page" : undefined}
       className={`${TAB_BASE} ${
@@ -94,7 +95,7 @@ function AdminDropdown({ item, pathname, active }: { item: NavItem; pathname: st
   }, [isOpen]);
 
   const activate = useCallback((href: string) => {
-    router.push(href);
+    router.push(href, { scroll: false });
     close();
   }, [router, close]);
 
@@ -344,15 +345,16 @@ export function Nav({ items, className = "" }: { items: NavItem[]; className?: s
                         </button>
                         <div className="ml-3 space-y-0.5 border-l border-white/10 pl-3 py-1">
                           {(item.dropdown ?? []).map((d, di) => (
-                            <a
-                              key={di}
-                              href={d.href}
-                              onClick={() => setIsDrawerOpen(false)}
-                              className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#D6E0EE] hover:bg-white/10 hover:text-white rounded-md block"
-                            >
+                          <Link
+                            key={di}
+                            href={d.href}
+                            scroll={false}
+                            onClick={() => setIsDrawerOpen(false)}
+                            className="flex items-center gap-2 px-3 py-1.5 text-xs text-[#D6E0EE] hover:bg-white/10 hover:text-white rounded-md block"
+                          >
                               {d.icon && <span aria-hidden="true" className="w-3 h-3 shrink-0">{d.icon}</span>}
                               {d.label}
-                            </a>
+                            </Link>
                           ))}
                         </div>
                       </div>
