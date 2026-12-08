@@ -1,8 +1,0 @@
-{"timestamp":"00:00:01.216","source":"Server","level":"LOG","message":""}
-{"timestamp":"00:00:01.216","source":"Server","level":"LOG","message":"  We detected TypeScript in your project and reconfigured your tsconfig.json file for you."}
-{"timestamp":"00:00:01.216","source":"Server","level":"LOG","message":"  The following suggested values were added to your tsconfig.json. These values can be changed to fit your project's needs:\n"}
-{"timestamp":"00:00:01.216","source":"Server","level":"LOG","message":"  \t- include was updated to add '.next-isolated/types/**/*.ts'"}
-{"timestamp":"00:00:01.216","source":"Server","level":"LOG","message":"  \t- include was updated to add '.next-isolated/dev/types/**/*.ts'"}
-{"timestamp":"00:00:01.216","source":"Server","level":"LOG","message":""}
-{"timestamp":"00:00:01.429","source":"Server","level":"LOG","message":""}
-{"timestamp":"00:02:13.701","source":"Server","level":"LOG","message":"prisma:query \"SELECT \\\"public\\\".\\\"settings\\\".\\\"id\\\", \\\"public\\\".\\\"settings\\\".\\\"key\\\", \\\"public\\\".\\\"settings\\\".\\\"value\\\", \\\"public\\\".\\\"settings\\\".\\\"created_at\\\", \\\"public\\\".\\\"settings\\\".\\\"updated_at\\\" FROM \\\"public\\\".\\\"settings\\\" WHERE 1=1 OFFSET $1\""}
