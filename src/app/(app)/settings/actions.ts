@@ -5,6 +5,7 @@ import { assertPermission } from "@/lib/session";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getSettings, setSetting, setSettings } from "@/lib/settings";
 import { writeAudit } from "@/lib/audit";
+import { validateAppUrl } from "@/lib/app-url";
 import {
   getAcademicPeriod,
   isPeriodStatus,
@@ -24,6 +25,7 @@ const KEYS = [
   "checked_by",
   "school_logo",
   "college_logo",
+  "app_url",
 ];
 
 export async function saveSettings(formData: FormData): Promise<ActionResult> {
@@ -32,8 +34,16 @@ export async function saveSettings(formData: FormData): Promise<ActionResult> {
   for (const key of KEYS) {
     values[key] = String(formData.get(key) || "").trim();
   }
+
+  if (values.app_url) {
+    const validation = validateAppUrl(values.app_url);
+    if (!validation.ok) {
+      return { ok: false, message: validation.error || "Invalid application URL." };
+    }
+  }
+
   await setSettings(values);
-  await writeAudit(user.id, "settings.update", "Updated school header and signatory names.");
+  await writeAudit(user.id, "settings.update", "Updated school header, signatory names, and application URL.");
   revalidatePath("/settings");
   return { ok: true, message: "Settings saved." };
 }

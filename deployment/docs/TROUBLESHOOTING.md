@@ -100,3 +100,25 @@ If the system is not loading or client PCs cannot connect:
   reset();
   "
   ```
+
+---
+
+### Issue F: QR Code Shows `localhost` or an Untrusted Host
+* **Symptom**: **Share App** produces `http://localhost:3000/` (or a host that cannot be reached from another computer).
+* **Cause**: No **Application URL** is set, and the current host is not listed in `TRUSTED_HOSTS`.
+* **Fix (recommended)**:
+  1. Log in as Administrator and open **Settings**.
+  2. Set **Application URL** to the address clients actually use, for example `http://192.168.1.100:3000` or `https://attendance.school.edu.ph`.
+  3. Save, then re-open **Share App**.
+* **Fix (alternative)**:
+  1. Edit `C:\ProgramData\FacultyAttendance\app.env` as Administrator.
+  2. Add the host and port to the allowlist, for example:
+     ```text
+     TRUSTED_HOSTS=192.168.1.100:3000
+     ```
+  3. Restart the system from the **Faculty Attendance Control Panel**.
+* **Notes**:
+  * Loopback is always trusted; listing `localhost` is unnecessary.
+  * If the host IP changed, update the value. A static IP or DHCP reservation prevents this.
+  * Set `TRUST_PROXY=1` only when a trusted reverse proxy supplies `X-Forwarded-*` headers.
+  * An invalid entry is ignored; the QR code falls back to a local-only link instead of sharing an untrusted host.

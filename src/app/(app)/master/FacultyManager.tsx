@@ -16,7 +16,6 @@ export type FacultyData = {
   department: { code: string; name: string } | null;
   _count: {
     slots: number;
-    customSelections: number;
     sheetCustomFaculty: number;
   };
 };
@@ -111,7 +110,7 @@ export function FacultyManager({
           <tbody>
             {faculty.map((f) => {
               const refCount =
-                f._count.slots + f._count.customSelections + f._count.sheetCustomFaculty;
+                f._count.slots + f._count.sheetCustomFaculty;
               const deleteConfirm =
                 refCount > 0
                   ? `${f.fullName} is referenced by schedule or attendance history. They will be deactivated (not deleted) so all historical records are preserved. Continue?`

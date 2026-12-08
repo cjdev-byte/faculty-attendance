@@ -120,6 +120,26 @@ export default async function SettingsPage() {
               </label>
               <input id="college_logo" name="college_logo" className="input" defaultValue={settings.college_logo} />
             </div>
+            <div className="sm:col-span-2">
+              <label className="label" htmlFor="app_url">
+                Application URL (for QR code sharing)
+              </label>
+              <input
+                id="app_url"
+                name="app_url"
+                className="input"
+                defaultValue={settings.app_url}
+                placeholder="https://your-domain.com or http://192.168.1.50:3000"
+              />
+              <p className="hint">
+                Leave blank to use the request host only when it is trusted. Add LAN addresses to
+                <code className="mx-1">TRUSTED_HOSTS</code>
+                (for example <code>192.168.1.50:3000</code>) and enable
+                <code className="mx-1">TRUST_PROXY</code>
+                only behind a trusted reverse proxy. Localhost links are never shared to other
+                devices.
+              </p>
+            </div>
           </div>
         </ActionForm>
       </div>

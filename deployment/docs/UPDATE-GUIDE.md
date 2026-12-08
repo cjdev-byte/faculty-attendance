@@ -8,6 +8,7 @@ Upgrades are designed to be completely **non-destructive**:
 2. An automated database backup is taken before applying migrations.
 3. Migrations only apply additive schema updates (`prisma migrate deploy`).
 4. System settings, passwords, and custom selections remain intact.
+5. Existing QR share settings (`TRUSTED_HOSTS`, `APP_CANONICAL_URL`, `TRUST_PROXY`, `REQUIRE_HTTPS`, `ALLOW_INSECURE_HTTP`) are preserved unless they are missing from the old configuration.
 
 ---
 

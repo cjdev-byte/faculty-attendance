@@ -45,7 +45,7 @@ Enter your PostgreSQL credentials:
 * **Administrator Password**: Enter a secure password (minimum 6 characters).
 
 ### Step 5: Select Host & Network Options
-* **Allow access from other computers on the private LAN**: Checked by default. Creates a Windows Firewall inbound rule for port 3000 restricted to your local network subnet.
+* **Allow access from other computers on the private LAN**: Checked by default. Creates a Windows Firewall inbound rule for port 3000 restricted to your local network subnet. It also adds the host's private addresses to `TRUSTED_HOSTS` so the **Share App** QR code uses a LAN address instead of localhost.
 * **Create the database if it does not already exist**: Checked by default. Automatically executes `CREATE DATABASE` if the database is not found.
 * **Initialize a fresh database**: Checked for fresh installs. Creates reference data, academic terms, roles, and the initial administrator account. *(Automatically disabled during upgrades to prevent data loss)*.
 * **Create a Desktop Shortcut**: Creates a Control Panel shortcut on your desktop.
@@ -58,9 +58,10 @@ Click **Install**. The installer will:
 4. Run `prisma migrate deploy` to safely initialize or update database tables.
 5. Seed initial reference data (if fresh database initialization was selected).
 6. Configure the `FacultyAttendance` Windows background task (runs at Windows startup as `SYSTEM`).
-7. Configure the `FacultyAttendanceBackup` automated daily backup task.
-8. Configure Windows Firewall.
-9. Launch your web browser to `http://localhost:3000/`.
+7. Configure the QR share host allowlist (`TRUSTED_HOSTS`) from the detected LAN address.
+8. Configure the `FacultyAttendanceBackup` automated daily backup task.
+9. Configure Windows Firewall.
+10. Launch your web browser to `http://localhost:3000/`.
 
 ---
 

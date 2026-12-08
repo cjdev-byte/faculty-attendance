@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$ConfigPath = (Join-Path $env:ProgramData "FacultyAttendance\app.env")
+    [string]$ConfigPath = (Join-Path $env:ProgramData "FacultyAttendance\app.env"),
+    [switch]$ValidateConfigOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -23,6 +24,18 @@ try {
         }
     }
 
+    if ($ValidateConfigOnly) {
+        $qrEnvironment = Get-FacultyQrEnvironment -Config $config
+        [PSCustomObject]@{
+            TrustedHosts = $qrEnvironment["TRUSTED_HOSTS"]
+            TrustProxy = $qrEnvironment["TRUST_PROXY"]
+            AppCanonicalUrl = $qrEnvironment["APP_CANONICAL_URL"]
+            RequireHttps = $qrEnvironment["REQUIRE_HTTPS"]
+            AllowInsecureHttp = $qrEnvironment["ALLOW_INSECURE_HTTP"]
+        } | ConvertTo-Json -Compress
+        return
+    }
+
     $env:DATABASE_URL = $config["DATABASE_URL"]
     $env:SESSION_SECRET = $config["SESSION_SECRET"]
     $env:NODE_ENV = "production"
@@ -33,6 +46,11 @@ try {
     if ($config.ContainsKey("BACKUP_DIR")) { $env:BACKUP_DIR = $config["BACKUP_DIR"] }
     if ($config.ContainsKey("PG_DUMP_PATH")) { $env:PG_DUMP_PATH = $config["PG_DUMP_PATH"] }
     if ($config.ContainsKey("PG_RESTORE_PATH")) { $env:PG_RESTORE_PATH = $config["PG_RESTORE_PATH"] }
+
+    $qrEnvironment = Get-FacultyQrEnvironment -Config $config
+    foreach ($key in $qrEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($key, [string]$qrEnvironment[$key], "Process")
+    }
 
     $port = [int]$config["PORT"]
     if ($port -lt 1 -or $port -gt 65535) { throw "Invalid PORT value." }

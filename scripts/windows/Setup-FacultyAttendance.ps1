@@ -247,19 +247,63 @@ try {
     }
 
     $bindAddress = if ($allowLan) { "0.0.0.0" } else { "127.0.0.1" }
+
+    $existingEnv = @{}
+    if (Test-Path -LiteralPath $appConfigPath) {
+        try {
+            $existingEnv = Read-FacultyEnvFile -Path $appConfigPath
+        }
+        catch {
+            Write-FacultyLog -Message "Could not read the existing runtime configuration; QR settings will use defaults. $($_.Exception.Message)" -LogPath $setupLog
+        }
+    }
+
+    # Preserve administrator choices on upgrade. Fresh installs fall back to the
+    # installer options and an auto-detected private LAN address list.
+    $sessionCookieSecure = if ($existingEnv.Contains("SESSION_COOKIE_SECURE")) {
+        ([string]$existingEnv["SESSION_COOKIE_SECURE"]).Trim()
+    }
+    elseif ($useHttps) { "true" }
+    else { "false" }
+
+    $qrSettings = Get-FacultyQrSettings -Existing $existingEnv -AllowLan $allowLan -AppPort $appPort -UseHttps $useHttps
+
+    if (-not (Test-FacultyTrustedHosts -Value $qrSettings["TRUSTED_HOSTS"])) {
+        Write-FacultyLog -Message "Warning: TRUSTED_HOSTS contains an invalid entry. The existing value was preserved; the application ignores invalid entries." -LogPath $setupLog
+    }
+    if (-not (Test-FacultyCanonicalUrl -Value $qrSettings["APP_CANONICAL_URL"])) {
+        Write-FacultyLog -Message "Warning: APP_CANONICAL_URL is not a valid absolute HTTP(S) URL. The existing value was preserved; the application ignores it." -LogPath $setupLog
+    }
+
     $values = [ordered]@{
         DATABASE_URL = $databaseUrl
         SESSION_SECRET = New-SessionSecret
-        SESSION_COOKIE_SECURE = if ($useHttps) { "true" } else { "false" }
+        SESSION_COOKIE_SECURE = $sessionCookieSecure
         PORT = [string]$appPort
         BIND_ADDRESS = $bindAddress
         BACKUP_DIR = $backupDir
         PG_DUMP_PATH = $pgDump
         PG_RESTORE_PATH = $pgRestore
         PG_BIN = (Split-Path -Parent $psql)
+        TRUSTED_HOSTS = $qrSettings["TRUSTED_HOSTS"]
+        TRUST_PROXY = $qrSettings["TRUST_PROXY"]
+        APP_CANONICAL_URL = $qrSettings["APP_CANONICAL_URL"]
+        REQUIRE_HTTPS = $qrSettings["REQUIRE_HTTPS"]
+        ALLOW_INSECURE_HTTP = $qrSettings["ALLOW_INSECURE_HTTP"]
     }
     Write-EnvFile -Path $appConfigPath -Values $values
     Write-FacultyLog -Message "Runtime configuration written to $appConfigPath" -LogPath $setupLog
+
+    $trustedHostCount = if ([string]::IsNullOrWhiteSpace([string]$qrSettings["TRUSTED_HOSTS"])) {
+        0
+    }
+    else {
+        @(([string]$qrSettings["TRUSTED_HOSTS"]).Split(",")).Count
+    }
+    Write-FacultyLog -Message "QR share configuration saved (trusted host entries: $trustedHostCount)." -LogPath $setupLog
+    if ($allowLan -and $trustedHostCount -eq 0) {
+        Write-FacultyLog -Message "Warning: LAN access is enabled but no private IPv4 address was detected. Set Settings > Application URL or add TRUSTED_HOSTS manually." -LogPath $setupLog
+    }
 
     # Post-write verification on disk
     $writtenEnv = Read-FacultyEnvFile -Path $appConfigPath

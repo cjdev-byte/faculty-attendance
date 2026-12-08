@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { LogOut, ChevronDown, User } from "lucide-react";
+import { LogOut, ChevronDown, User, Share2, X } from "lucide-react";
 import { logoutAction } from "@/app/login/actions";
+import { QRCodePanel } from "@/components/ui/QRCodePanel";
 import {
   shouldRestoreMenuTriggerFocus,
   type MenuCloseReason,
@@ -10,9 +11,14 @@ import {
 
 export function UserMenu({ user }: { user: { name: string } }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [qrUrl, setQrUrl] = useState<string>("http://localhost:3000");
+  const [qrWarning, setQrWarning] = useState<string | undefined>(undefined);
+  const [loadingQr, setLoadingQr] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const modalRef = useRef<HTMLDialogElement>(null);
+  const previousActiveElement = useRef<HTMLElement | null>(null);
 
   const initials = user.name
     .split(" ")
@@ -24,17 +30,42 @@ export function UserMenu({ user }: { user: { name: string } }) {
   const close = useCallback((reason: MenuCloseReason = "keyboard") => {
     setIsOpen(false);
     setActiveIndex(-1);
-    // Only keyboard dismissal and item activation return focus to the trigger.
-    // Restoring it after a pointer press elsewhere would scroll the sticky
-    // header into view, yanking the page to the top of whatever the user clicked.
     if (shouldRestoreMenuTriggerFocus(reason)) triggerRef.current?.focus();
   }, []);
 
-  const toggle = useCallback(() => setIsOpen((prev) => !prev), []);
+  const fetchQrUrl = useCallback(async () => {
+    setLoadingQr(true);
+    try {
+      const res = await fetch("/api/app-url", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        setQrUrl(typeof data.url === "string" && data.url ? data.url : "http://localhost:3000");
+        setQrWarning(typeof data.warning === "string" ? data.warning : undefined);
+      } else {
+        setQrUrl("http://localhost:3000");
+        setQrWarning("Could not load the current share link. Showing the local address.");
+      }
+    } catch {
+      setQrUrl("http://localhost:3000");
+      setQrWarning("Could not load the current share link. Showing the local address.");
+    } finally {
+      setLoadingQr(false);
+    }
+  }, []);
+
+  const openQrModal = useCallback(async () => {
+    close();
+    previousActiveElement.current = document.activeElement as HTMLElement;
+    await fetchQrUrl();
+    setTimeout(() => modalRef.current?.showModal(), 0);
+  }, [close, fetchQrUrl]);
+
+  const closeQrModal = useCallback(() => {
+    modalRef.current?.close();
+    previousActiveElement.current?.focus();
+  }, []);
 
   useEffect(() => {
-    // Only listen while the menu is open: a closed menu has nothing to dismiss,
-    // and this handler must never run (or move focus) on ordinary clicks.
     if (!isOpen) return;
     function handleClickOutside(event: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
@@ -114,6 +145,13 @@ export function UserMenu({ user }: { user: { name: string } }) {
     [activeIndex, close, setIndex]
   );
 
+  const handleModalKeyDown = useCallback((event: ReactKeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeQrModal();
+    }
+  }, [closeQrModal]);
+
   return (
     <div ref={containerRef} className="relative inline-block" onMouseDown={(e) => e.stopPropagation()}>
       <button
@@ -144,10 +182,20 @@ export function UserMenu({ user }: { user: { name: string } }) {
         <div
           id="user-menu"
           role="menu"
-          className="absolute right-0 mt-1.5 w-40 bg-white border border-[#1E3A5F]/30 rounded-md shadow-xl p-1 text-[#14284B]"
+          className="absolute right-0 mt-1.5 w-48 bg-white border border-[#1E3A5F]/30 rounded-md shadow-xl p-1 text-[#14284B]"
           onMouseDown={(e) => e.stopPropagation()}
           onKeyDown={onMenuKeyDown}
         >
+          <button
+            type="button"
+            onClick={openQrModal}
+            role="menuitem"
+            tabIndex={-1}
+            className="flex w-full items-center gap-2 px-3 py-2 text-sm text-[#14284B] hover:bg-slate-50 block"
+          >
+            <Share2 className="w-4 h-4 shrink-0" />
+            Share App (QR Code)
+          </button>
           <form action={logoutAction}>
             <button
               type="submit"
@@ -161,6 +209,35 @@ export function UserMenu({ user }: { user: { name: string } }) {
           </form>
         </div>
       )}
+
+      <dialog
+        ref={modalRef}
+        className="modal"
+        onKeyDown={handleModalKeyDown}
+        onClose={closeQrModal}
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="section-title">Share Application</h3>
+          <button
+            type="button"
+            onClick={closeQrModal}
+            className="btn btn-ghost btn-sm p-1.5"
+            aria-label="Close QR code panel"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        {loadingQr ? (
+          <div className="flex justify-center py-8">
+            <progress className="loading-spinner" aria-label="Loading QR code" />
+          </div>
+        ) : (
+          <QRCodePanel
+            url={qrUrl}
+            warning={qrWarning}
+          />
+        )}
+      </dialog>
     </div>
   );
 }

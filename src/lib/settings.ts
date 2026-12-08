@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/prisma";
 
+export const APP_URL_KEY = "app_url";
+
 export type SettingsMap = Record<string, string>;
 
 export async function getSettings(): Promise<SettingsMap> {

@@ -35,7 +35,7 @@ export default async function MasterPage({
       where: fq ? { fullName: { contains: fq, mode: "insensitive" } } : undefined,
       include: {
         department: { select: { code: true, name: true } },
-        _count: { select: { slots: true, customSelections: true, sheetCustomFaculty: true } },
+        _count: { select: { slots: true, sheetCustomFaculty: true } },
       },
       orderBy: [{ surname: "asc" }, { fullName: "asc" }],
     }),

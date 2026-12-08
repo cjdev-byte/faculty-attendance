@@ -66,7 +66,7 @@ The installer writes the runtime configuration to:
 C:\ProgramData\FacultyAttendance\app.env
 ```
 
-That file contains the database connection string and session secret. Its ACL is restricted to SYSTEM and Administrators. Do not copy it into the repository or send it in chat.
+That file contains the database connection string, session secret, and QR share settings. Its ACL is restricted to SYSTEM and Administrators. Do not copy it into the repository or send it in chat.
 
 ## Access
 
@@ -89,6 +89,49 @@ http://HOST-IP:3000/
 ```
 
 The default port is 3000, but the installer allows a different port.
+
+## QR share links
+
+The **Share App** QR code opens the application on a phone or another computer. The
+share link is chosen in this order:
+
+1. **Settings > Application URL** (stored in the database; highest priority).
+2. `APP_CANONICAL_URL` in `C:\ProgramData\FacultyAttendance\app.env`.
+3. The current request host, but only when it matches `TRUSTED_HOSTS`.
+4. `http://localhost:3000` as a local-only fallback. This fallback is never a
+   valid link for another computer; fix the configuration instead of sharing it.
+
+When LAN access is enabled, the installer automatically detects the host's private
+IPv4 addresses and writes them to `TRUSTED_HOSTS`, for example:
+
+```text
+TRUSTED_HOSTS=192.168.1.50:3000,10.0.0.25:3000
+```
+
+Hostnames and custom ports are allowed (`attendance.local:8080`). Loopback
+(`localhost`, `127.0.0.1`) is always trusted and needs no entry. If the host IP
+later changes, update the address in **Settings > Application URL** or edit
+`TRUSTED_HOSTS`, then restart the service from the Control Panel.
+
+For a public or DNS name, set the canonical address explicitly:
+
+```text
+APP_CANONICAL_URL=https://attendance.school.edu.ph
+```
+
+For an HTTPS reverse proxy, keep the app bound to localhost and set:
+
+```text
+TRUST_PROXY=1
+REQUIRE_HTTPS=1
+TRUSTED_HOSTS=attendance.school.edu.ph
+```
+
+Set `TRUST_PROXY=1` only when a trusted proxy actually supplies `X-Forwarded-*`
+headers. Leave it `0` for direct LAN access. Invalid `TRUSTED_HOSTS` or
+`APP_CANONICAL_URL` values are ignored at runtime; the QR code falls back to a
+safe local link instead of sharing an untrusted host. `Settings > Application
+URL` remains the supported alternative when editing `app.env` is inconvenient.
 
 ## LAN firewall
 
@@ -193,6 +236,7 @@ If the host is rebooted, PostgreSQL must also be configured to start automatical
 - Verify the installer creates the database and schema on a fresh install.
 - Verify an existing database is backed up and migrated without data loss.
 - Verify login from the host and one LAN client.
+- Verify the QR share link uses the LAN address (not localhost) on a LAN client.
 - Verify the firewall blocks the port from a non-LAN address.
 - Verify the daily backup task and a restore into a separate database.
 - Verify uninstall does not delete the database or backups.

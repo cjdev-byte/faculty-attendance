@@ -167,6 +167,182 @@ function Get-FacultyLocalIPv4Addresses {
     }
 }
 
+function Test-FacultyPrivateIPv4 {
+    param([Parameter(Mandatory = $true)][string]$Address)
+    $parts = $Address.Split(".")
+    if ($parts.Count -ne 4) { return $false }
+    $numbers = @()
+    foreach ($part in $parts) {
+        if ($part -notmatch "^(0|[1-9][0-9]{0,2})$") { return $false }
+        $value = [int]$part
+        if ($value -gt 255) { return $false }
+        $numbers += $value
+    }
+    $a = $numbers[0]
+    $b = $numbers[1]
+    if ($a -eq 10 -or $a -eq 127) { return $true }
+    if ($a -eq 172 -and $b -ge 16 -and $b -le 31) { return $true }
+    if ($a -eq 192 -and $b -eq 168) { return $true }
+    if ($a -eq 169 -and $b -eq 254) { return $true }
+    if ($a -eq 100 -and $b -ge 64 -and $b -le 127) { return $true }
+    return $false
+}
+
+function Get-FacultyTrustedLanHosts {
+    param(
+        [int]$Port = 3000,
+        [string[]]$Addresses
+    )
+    if (-not $PSBoundParameters.ContainsKey("Addresses")) {
+        $Addresses = Get-FacultyLocalIPv4Addresses
+    }
+
+    $hosts = @()
+    foreach ($address in @($Addresses)) {
+        if ([string]::IsNullOrWhiteSpace($address)) { continue }
+        if (Test-FacultyPrivateIPv4 -Address $address) {
+            if ($Port -gt 0) {
+                $hosts += "${address}:${Port}"
+            }
+            else {
+                $hosts += $address
+            }
+        }
+    }
+    return @($hosts | Select-Object -Unique)
+}
+
+function Test-FacultyCanonicalUrl {
+    param([string]$Value)
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $true }
+
+    $trimmed = $Value.Trim()
+    if ($trimmed -match "[\s\\]" -or $trimmed -match "[\u0000-\u001f\u007f]") { return $false }
+
+    try { $uri = [System.Uri]$trimmed }
+    catch { return $false }
+
+    if (-not $uri.IsAbsoluteUri) { return $false }
+    if ($uri.Scheme -notin @("http", "https")) { return $false }
+    if (-not [string]::IsNullOrEmpty($uri.UserInfo)) { return $false }
+    if ([string]::IsNullOrWhiteSpace($uri.Host)) { return $false }
+    return $true
+}
+
+function Test-FacultyTrustedHosts {
+    param([string]$Value)
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $true }
+
+    $labelPattern = "^(?=.{1,253}$)([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+    foreach ($entry in $Value.Split(",")) {
+        $candidate = $entry.Trim()
+        if ($candidate.Length -eq 0) { return $false }
+        if ($candidate -match "[\s/\\?#@]") { return $false }
+
+        $wildcard = $candidate.StartsWith("*.")
+        if ($wildcard) { $candidate = $candidate.Substring(2) }
+        if ($candidate.Length -eq 0) { return $false }
+
+        if ($candidate.StartsWith("[")) {
+            if ($wildcard) { return $false }
+            $end = $candidate.IndexOf("]")
+            if ($end -lt 0) { return $false }
+            $address = $candidate.Substring(1, $end - 1)
+            $parsed = $null
+            if (-not [System.Net.IPAddress]::TryParse($address, [ref]$parsed)) { return $false }
+            if ($parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetworkV6) { return $false }
+            $rest = $candidate.Substring($end + 1)
+            if ($rest.Length -gt 0) {
+                if ($rest -notmatch "^:[0-9]{1,5}$") { return $false }
+                $port = [int]$rest.Substring(1)
+                if ($port -lt 1 -or $port -gt 65535) { return $false }
+            }
+        }
+        else {
+            $parts = $candidate.Split(":")
+            if ($parts.Count -gt 2) { return $false }
+            if ($parts.Count -eq 2) {
+                if ($parts[1] -notmatch "^[0-9]{1,5}$") { return $false }
+                $port = [int]$parts[1]
+                if ($port -lt 1 -or $port -gt 65535) { return $false }
+            }
+
+            $hostName = $parts[0]
+            if ($hostName -notmatch $labelPattern) { return $false }
+            if ($wildcard -and $hostName -match "^\d{1,3}(\.\d{1,3}){3}$") { return $false }
+        }
+    }
+    return $true
+}
+
+function Get-FacultyQrSettings {
+    param(
+        [System.Collections.IDictionary]$Existing = @{},
+        [bool]$AllowLan = $false,
+        [int]$AppPort = 3000,
+        [bool]$UseHttps = $false,
+        [string[]]$LanAddresses
+    )
+
+    if ($null -eq $Existing) { $Existing = @{} }
+
+    $trustedHosts = ""
+    if ($Existing.Contains("TRUSTED_HOSTS")) {
+        $trustedHosts = ([string]$Existing["TRUSTED_HOSTS"]).Trim()
+    }
+    elseif ($AllowLan) {
+        if ($PSBoundParameters.ContainsKey("LanAddresses")) {
+            $trustedHosts = (Get-FacultyTrustedLanHosts -Port $AppPort -Addresses $LanAddresses) -join ","
+        }
+        else {
+            $trustedHosts = (Get-FacultyTrustedLanHosts -Port $AppPort) -join ","
+        }
+    }
+
+    $trustProxy = "0"
+    if ($Existing.Contains("TRUST_PROXY")) {
+        $trustProxy = ([string]$Existing["TRUST_PROXY"]).Trim()
+    }
+
+    $canonicalUrl = ""
+    if ($Existing.Contains("APP_CANONICAL_URL")) {
+        $canonicalUrl = ([string]$Existing["APP_CANONICAL_URL"]).Trim()
+    }
+
+    $requireHttps = if ($UseHttps) { "1" } else { "0" }
+    if ($Existing.Contains("REQUIRE_HTTPS")) {
+        $requireHttps = ([string]$Existing["REQUIRE_HTTPS"]).Trim()
+    }
+
+    $allowInsecure = "0"
+    if ($Existing.Contains("ALLOW_INSECURE_HTTP")) {
+        $allowInsecure = ([string]$Existing["ALLOW_INSECURE_HTTP"]).Trim()
+    }
+
+    return [ordered]@{
+        TRUSTED_HOSTS = $trustedHosts
+        TRUST_PROXY = $trustProxy
+        APP_CANONICAL_URL = $canonicalUrl
+        REQUIRE_HTTPS = $requireHttps
+        ALLOW_INSECURE_HTTP = $allowInsecure
+    }
+}
+
+function Get-FacultyQrEnvironment {
+    param([Parameter(Mandatory = $true)][System.Collections.IDictionary]$Config)
+
+    $result = [ordered]@{}
+    foreach ($key in @("TRUSTED_HOSTS", "TRUST_PROXY", "APP_CANONICAL_URL", "REQUIRE_HTTPS", "ALLOW_INSECURE_HTTP")) {
+        if ($Config.Contains($key)) {
+            $value = ([string]$Config[$key]).Trim()
+            if ($value.Length -gt 0) {
+                $result[$key] = $value
+            }
+        }
+    }
+    return $result
+}
+
 function Get-FacultyServiceStatus {
     param(
         [string]$ConfigPath = (Join-Path $env:ProgramData "FacultyAttendance\app.env"),

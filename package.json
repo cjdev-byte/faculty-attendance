@@ -1,6 +1,6 @@
 {
   "name": "faculty-attendance-next",
-  "version": "1.0.5",
+  "version": "5.0.1",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -20,6 +20,7 @@
     "exceljs": "^4.4.0",
     "lucide-react": "^1.82.0",
     "next": "16.4.6",
+    "qrcode.react": "^4.2.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "sonner": "^2.0.8",
@@ -27,16 +28,28 @@
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "^4.3.3",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "jsdom": "^31.0.1",
     "prisma": "6.19.3",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.19.2",
     "typescript": "^5",
     "vitest": "^2.1.9"
+  },
+  "allowScripts": {
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "prisma@6.19.3": true,
+    "esbuild@0.28.2": true,
+    "esbuild@0.21.5": true,
+    "unrs-resolver@1.12.2": true
   }
 }
