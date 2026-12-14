@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.6] - 2026-12-14
+
+### Changed
+- Production release renumbered from the interim 5.0.x development line to the
+  institutional 1.0.x production line. Version is now `1.0.6` in `package.json`,
+  `package-lock.json`, and Inno Setup `AppVersion` / `VersionInfoVersion` in both
+  `installer/` and `deployment/installer/`. Previous production release: 1.0.5.
+- The generated installer is named `Faculty-Attendance-Setup-v1.0.6.exe`.
+
+### Verified
+- Full application audit: authentication & RBAC (Dean, Dean's Assistant, Staff),
+  dashboards, user/faculty/department management, schedule & holiday imports,
+  attendance encoding and calculations, summary/print/Excel consistency, QR share
+  link, settings, database operations, and the Windows installer/launcher.
+- CET-only faculty scope (`src/lib/cet-faculty.ts` is the single authority) and
+  MAJOR-only strict mode (`src/lib/program-faculty.ts`) re-verified.
+- Persistent custom faculty records (`src/lib/custom-sheet-faculty.ts`) re-verified:
+  reusable pool survives sheet removal; excluded faculty stay excluded per sheet.
+- No functional bugs confirmed during the audit; no code behaviour changes and no
+  database schema changes in this release.
+- Test suite, TypeScript check, lint, production build, and installer compilation
+  results are recorded in `docs/RELEASE-NOTES-v1.0.6.md`.
+
 ## [5.0.1] - 2026-12-08
 
 ### Security

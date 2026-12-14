@@ -84,6 +84,7 @@ describe("installer version consistency", () => {
         "OutputBaseFilename=Faculty-Attendance-Setup-v{#AppVersion}",
       );
       expect(source).not.toContain("1.0.5");
+      expect(source).not.toContain("5.0.1");
     }
 
     expect(mirror).toBe(canonical);

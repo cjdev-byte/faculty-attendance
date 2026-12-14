@@ -3,7 +3,7 @@
 Web-based system for faculty attendance and time logging. Boots a Next.js (App Router) app
 with Prisma on PostgreSQL. No Docker required.
 
-**Version**: 5.0.1 – QR Code security and refresh patch
+**Version**: 1.0.6 – Production release (QR security hardening carried forward)
 
 ## Stack
 - Next.js 16 (App Router, Turbopack) + React 19
@@ -103,6 +103,17 @@ The QR code never trusts arbitrary request headers. Configure the share link in 
 
 If no trusted URL is available, the panel falls back to `http://localhost:3000` and shows a
 warning so a local-only address is not shared to other devices by mistake.
+
+## Version 1.0.6 – Production release (2026-12-14)
+- Full production audit: authentication/RBAC, Dean / Dean's Assistant / Staff dashboards,
+  faculty & department management, schedule & holiday imports, attendance encoding,
+  summary/print/Excel consistency, QR share link, settings, and Windows installer/launcher
+- CET-only faculty scope and MAJOR-only strict mode re-verified (see `src/lib/cet-faculty.ts`,
+  `src/lib/program-faculty.ts`)
+- Persistent custom faculty records re-verified (`src/lib/custom-sheet-faculty.ts`)
+- No functional regressions found; no database schema changes in this release
+- Version renumbered from the interim 5.0.x development line to the institutional
+  1.0.x production line (previous production release: 1.0.5)
 
 ## Version 5.0.1 – QR security and refresh patch (2026-12-08)
 - Host headers are validated against `TRUSTED_HOSTS`; forwarded headers require `TRUST_PROXY=1`
